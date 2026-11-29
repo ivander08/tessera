@@ -79,6 +79,26 @@ describe('detectViolations', () => {
       false,
     );
   });
+
+  test('a phone-message block does not count against the paragraph ceiling', () => {
+    // The measured failure: [narration, syd block, narration, syd block] on a ceiling of
+    // 2 was flagged, and every repair of it either corrupted the block or was rejected.
+    const reply = [
+      'She stares at the phone.',
+      '**syd**: wait\n**syd**: WHAT',
+      'She types anyway.',
+      '**syd**: no. no no no',
+    ].join('\n\n');
+    expect(detectViolations(reply, { maxParagraphs: 2 }).some((e) => e.kind === 'length')).toBe(
+      false,
+    );
+    // Prose paragraphs still count: three of them against a ceiling of 2 is over.
+    const proseHeavy = ['One.', 'Two.', 'Three.', '**syd**: a text'].join('\n\n');
+    const found = detectViolations(proseHeavy, { maxParagraphs: 2 }).find(
+      (e) => e.kind === 'length',
+    );
+    expect(found?.detail).toBe('3 paragraphs against a ceiling of 2');
+  });
 });
 
 describe('preservesDialogue', () => {

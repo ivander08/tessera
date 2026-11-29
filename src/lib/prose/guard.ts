@@ -200,10 +200,15 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
   }
 
   if (options.maxParagraphs != null) {
+    // A paragraph made up entirely of `**name**:` phone-message lines is transcript, not
+    // prose: it is one dialogue beat rendered as texts, and the ceiling is a pacing rule
+    // for narration. Counting it is what filled one chat's phone-text scenes with failed
+    // repairs — every join either corrupted the message block or refused. Measured 2026-11-29:
+    // 8 of 13 failures on one chat were exactly this shape.
     const paragraphs = content
       .split(/\n\s*\n/)
       .map((paragraph) => paragraph.trim())
-      .filter((paragraph) => paragraph.length > 0);
+      .filter((paragraph) => paragraph.length > 0 && !isMessageBlock(paragraph));
     if (paragraphs.length > options.maxParagraphs) {
       violations.push({
         kind: 'length',
@@ -214,6 +219,26 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
   }
 
   return violations;
+}
+
+/**
+ * Whether a paragraph is made up entirely of `**name**:` phone-message lines.
+ *
+ * The detector masks those lines out of the narration everywhere else — see
+ * `splitDialogue` — and the length ceiling follows suit: a texting block is dialogue
+ * formatting, not a prose paragraph, so it does not count against the reader's pacing
+ * setting. `mergeToCeiling` uses the same predicate to refuse any join that would move a
+ * message line off its line start, which is what the dialogue-preservation gate reads as
+ * a changed line.
+ */
+export function isMessageBlock(paragraph: string): boolean {
+  const lines = paragraph.split('\n').filter((line) => line.trim().length > 0);
+  return lines.length > 0 && lines.every((line) => /^\s*\*\*[^*\n]+\*\*:/.test(line));
+}
+
+/** Whether any line of the paragraph is a `**name**:` phone-message line. */
+export function hasMessageLine(paragraph: string): boolean {
+  return paragraph.split('\n').some((line) => /^\s*\*\*[^*\n]+\*\*:/.test(line));
 }
 
 /**

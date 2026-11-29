@@ -4,6 +4,7 @@ import { loadSceneSetup } from '../scene';
 import { addProseAlternative } from '../messages';
 import {
   detectViolations,
+  hasMessageLine,
   preservesDialogue,
   type GuardViolation,
 } from '../../../src/lib/prose/guard';
@@ -189,9 +190,23 @@ const MERGED_PARAGRAPH_CAP = 700;
  *
  * Paragraph count is the one setting that can be satisfied without a model: joining two
  * paragraphs with a space changes no word, no line of dialogue, and no event — only the
- * break. Returns null when the text already fits, or when a merge would weld paragraphs
- * past `MERGED_PARAGRAPH_CAP`: enforcing the count by building a wall of text trades one
- * failure for a worse one, and shortening is something only the model can do.
+ * break. Returns null when the text already fits, when no safe join exists, or when every
+ * join would build a wall past `MERGED_PARAGRAPH_CAP`; the model rewrite below handles
+ * all three, because shortening is something only it can do.
+ *
+ * Two measured rules from the 2026-11-29 audit (16 failed repairs on one chat in two
+ * days):
+ *
+ * - A join must never touch a paragraph containing a `**name**:` phone-message line.
+ *   Joining moves that line off its line start, `splitDialogue` stops recognizing it, and
+ *   `preservesDialogue` reads the result as changed dialogue — the merge is rejected and
+ *   the model fallback fails on the same shape. The detector now exempts message blocks
+ *   from the ceiling anyway, so these refusals are rare.
+ * - Join the SMALLEST adjacent pair, not the last pair. Appending the last paragraph
+ *   onto the previous one welded two monologues into one 1200-character wall — the
+ *   reader's own complaint. Smallest-first distributes, and the cap compares against the
+ *   longest paragraph the text already had: a join that lands under it never made
+ *   anything worse than the model wrote.
  */
 function mergeToCeiling(content: string, max: number): string | null {
   const paragraphs = content
@@ -200,13 +215,29 @@ function mergeToCeiling(content: string, max: number): string | null {
     .filter((paragraph) => paragraph.length > 0);
   if (paragraphs.length <= max) return null;
 
+  const longest = Math.max(...paragraphs.map((paragraph) => paragraph.length));
+
   while (paragraphs.length > max) {
-    const last = paragraphs.pop();
-    if (last === undefined) break;
-    const index = paragraphs.length - 1;
-    paragraphs[index] = `${paragraphs[index]} ${last}`;
+    let best = -1;
+    let bestLength = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < paragraphs.length - 1; index += 1) {
+      // A join moves the right paragraph's first line (and the left one's last line) off
+      // their line starts. Any `**name**:` line in either half would be corrupted.
+      if (hasMessageLine(paragraphs[index]) || hasMessageLine(paragraphs[index + 1])) continue;
+      const joined = paragraphs[index].length + paragraphs[index + 1].length + 1;
+      if (joined < bestLength) {
+        bestLength = joined;
+        best = index;
+      }
+    }
+    if (best === -1) return null;
+    paragraphs[best] = `${paragraphs[best]} ${paragraphs[best + 1]}`;
+    paragraphs.splice(best + 1, 1);
   }
-  if (paragraphs.some((paragraph) => paragraph.length > MERGED_PARAGRAPH_CAP)) return null;
+
+  if (paragraphs.some((paragraph) => paragraph.length > Math.max(MERGED_PARAGRAPH_CAP, longest))) {
+    return null;
+  }
   return paragraphs.join('\n\n');
 }
 

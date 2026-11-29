@@ -468,8 +468,9 @@ describe('repairReply', () => {
     expect(repaired).not.toBeNull();
     const paragraphs = repaired!.content.split(/\n\s*\n/).filter((part) => part.trim().length > 0);
     expect(paragraphs).toHaveLength(2);
-    // The words are unchanged; only the break between the last two paragraphs is gone.
-    expect(repaired!.content).toContain('Two beats here. Three beats here.');
+    // The words are unchanged; the smallest pair is joined first, so the first two
+    // paragraphs fuse and the last stands alone.
+    expect(repaired!.content).toContain('One beat here. Two beats here.');
   });
 
   test('auto shows a length-only merge immediately and keeps the original as a swipe', async () => {
@@ -506,8 +507,7 @@ describe('repairReply', () => {
     expect(repaired?.active).toBe(1);
   });
 
-  test('a length-only merge that would build a wall falls back to the model', async () => {
-    const { env, db } = await configured();
+  test('a length-only merge that would build a wall falls back to the model', async () => {    const { env, db } = await configured();
     const chatId = seedChat(db);
     useSetup(db, chatId, 'auto', 'reallyShort');
     // Three paragraphs where the last two are long: merging lands over the cap, so the
@@ -540,6 +540,46 @@ describe('repairReply', () => {
     for (const paragraph of paragraphs) {
       expect(paragraph.length).toBeLessThanOrEqual(700);
     }
+  });
+
+  test('a length-only merge never touches a phone-message block', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'auto', 'reallyShort');
+    // The measured failure shape from the audit: three prose paragraphs plus a texting
+    // block, ceiling 2. The merge must fuse only prose paragraphs and leave the block
+    // alone — joining it moved its first line off the line start and the dialogue gate
+    // rejected the result as changed dialogue.
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm17',
+      'She stares at the phone.\n\nShe types anyway.\n\nShe pockets it and leaves.\n\n**syd**: wait\n**syd**: WHAT',
+    );
+
+    const original = globalThis.fetch;
+    globalThis.fetch = (() => {
+      throw new Error('a paragraph count must not need the model');
+    }) as unknown as typeof fetch;
+
+    try {
+      const result = await repairReply(env, chatId, messageId, { activate: true });
+      expect(result.id).toBeString();
+    } finally {
+      globalThis.fetch = original;
+    }
+
+    const repaired = one<{ content: string }>(
+      db,
+      'SELECT content FROM messages WHERE chat_id = ? AND source = ?',
+      chatId,
+      'prose',
+    );
+    expect(repaired).not.toBeNull();
+    const paragraphs = repaired!.content.split(/\n\s*\n/).filter((part) => part.trim().length > 0);
+    expect(paragraphs).toHaveLength(2);
+    expect(paragraphs[1]).toBe('**syd**: wait\n**syd**: WHAT');
+    expect(repaired!.content).toContain('She stares at the phone. She types anyway.');
   });
 
   test('does nothing when the reply has no violations', async () => {
