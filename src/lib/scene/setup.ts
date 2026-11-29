@@ -258,13 +258,18 @@ export const DEFAULT_CRAFT: Craft = {
   momentum: 'responsive',
   tense: 'off',
   showTell: 'balanced',
-  narrativeDistance: 'close',
+  // Fused narration: the narrator sounds like the character — her diction and judgments in
+  // the prose, no italics, no attribution. Measured as the combination the reader called
+  // "really good" on the live chats (fid + dynamic rhythm + heavy profanity), so it is the
+  // default a new chat starts from. `dynamic` rhythm is already the default here.
+  narrativeDistance: 'fid',
   responseLength: 'short',
   density: 'standard',
   rhythm: 'dynamic',
   figurative: 'moderate',
   vocabulary: 'literary',
-  profanity: 'natural',
+  // Narration swears too, not just speech — the other half of the same measured combo.
+  profanity: 'heavy',
   dialogueFrequency: 'often',
   dialogueNaturalism: 'casual',
   dialogueDepth: 'layered',
@@ -1204,8 +1209,8 @@ export const POV_INTERIORITY_OPTIONS: Array<{
 }> = [
   {
     value: 'off',
-    label: 'Off',
-    description: 'No inner voice. The scene is observed from outside.',
+    label: 'Leave it to the card',
+    description: 'Tessera says nothing about thoughts.',
   },
   {
     value: 'rare',
