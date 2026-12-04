@@ -19,7 +19,7 @@ import type { GreetingState, ParsedCard } from '../../../src/lib/cards/types';
  * card to return. A shared `turn: unknown` would give up the type at both ends to describe
  * a difference that only exists at one.
  */
-export type ConsultPhase = 'say' | 'question' | 'card';
+export type ConsultPhase = 'say' | 'question' | 'card' | 'planning' | 'reading';
 
 export type ConsultFrame<T = ConsultTurn> =
   | { type: 'delta'; text: string }
@@ -155,6 +155,7 @@ export async function forgeConsult(env: Env, req: Request): Promise<Response> {
     card?: unknown;
     model?: unknown;
     provider?: unknown;
+    reasoning?: unknown;
   }>(req);
 
   const mode = asString(body?.mode);
@@ -191,6 +192,7 @@ export async function forgeConsult(env: Env, req: Request): Promise<Response> {
           // The picker names the gateway as well as the model: it lists every provider the
           // install has a key for, and two of them can carry the same model id.
           provider: asString(body?.provider).trim() || undefined,
+          reasoning: body?.reasoning === true,
           // The repair is a full second call that streams nothing; without this the pane sits
           // on finished prose for up to two minutes and reads as hung.
           onRepair: () => {

@@ -9,6 +9,14 @@ import type { RecallHit } from '../memoryTypes';
  * segments live after `tailStart`.
  */
 export interface MemoryBlockInput {
+  /**
+   * Standing reader boundaries. These go FIRST and are never sacrificed: a rule is the one
+   * thing in the block that is an instruction rather than a recollection, and trimming it
+   * because a long arc arrived would be the exact failure the layer exists to prevent.
+   */
+  rules?: string[];
+  /** The opening shapes of the last few replies; a style instruction, not a memory. */
+  avoid?: string[];
   summaries: RecallHit[];
   facts: RecallHit[];
   events: RecallHit[];
@@ -52,12 +60,38 @@ export function summaryDateSpan(from: string | null, to: string | null): string 
   return `${start} – ${end}`;
 }
 
+/**
+ * The boundary block, with the suppression terms the narrator does not need to see.
+ *
+ * The diagnostic consultant does need them: "the rule exists but its terms do not match the
+ * stale fact" is a different bug from "the rule is missing". Keeping the terms visible here
+ * is what makes that distinction inspectable.
+ */
+export function renderRulesBlock(
+  rules: Array<{ text: string; terms?: string[] }>,
+): string {
+  if (rules.length === 0) return '';
+  return `Reader boundaries (these override the story):\n${rules
+    .map(
+      (rule) =>
+        `- ${rule.text}${
+          rule.terms && rule.terms.length > 0 ? ` [suppress: ${rule.terms.join(', ')}]` : ''
+        }`,
+    )
+    .join('\n')}`;
+}
+
 export function renderMemoryBlock(
   input: MemoryBlockInput,
   maxTokens: number,
   count: (text: string) => number,
 ): string {
   const sections: Array<{ heading: string; lines: string[] }> = [];
+
+  const ruleLines = (input.rules ?? []).map((rule) => `- ${rule}`);
+  if (ruleLines.length > 0) {
+    sections.push({ heading: 'Reader boundaries (these override the story)', lines: ruleLines });
+  }
 
   const summaryLines = input.summaries.map((hit) => `- ${withDate(hit)}`);
   if (summaryLines.length > 0) sections.push({ heading: 'Story so far', lines: summaryLines });
@@ -74,6 +108,9 @@ export function renderMemoryBlock(
 
   const recallLines = input.recalled.map((hit) => `- ${withDate(hit)}`);
   if (recallLines.length > 0) sections.push({ heading: 'Relevant earlier moments', lines: recallLines });
+
+  const avoidLines = (input.avoid ?? []).map((line) => `- ${line}`);
+  if (avoidLines.length > 0) sections.push({ heading: 'Recent openings to avoid', lines: avoidLines });
 
   if (sections.length === 0) return '';
 
@@ -100,6 +137,7 @@ export function renderMemoryBlock(
   // facts, applied one step further out.
   const byHeading = new Map(sections.map((section) => [section.heading, section]));
   const sacrificeOrder = [
+    'Recent openings to avoid',
     'Story so far',
     'Relevant earlier moments',
     'What happened',

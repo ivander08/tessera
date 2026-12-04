@@ -4,6 +4,10 @@ import { heartbeat, send } from './prompt';
 import { asMessages, phaseOf, type ConsultFrame, type ConsultPhase } from './forge/api';
 import { partialField } from './forge/partial';
 import { chatConsult, type ChatConsultTurn } from './chatConsult';
+import { chatDiagnose } from './chatDiagnose';
+import type { DiagnoseTurn } from '../../src/lib/diagnoseTypes';
+
+type ChatAdviseTurn = ChatConsultTurn | DiagnoseTurn;
 
 /**
  * `POST /api/chats/:id/advise` — `{ messages }` → an SSE stream.
@@ -18,13 +22,24 @@ import { chatConsult, type ChatConsultTurn } from './chatConsult';
  * model's own mistake rather than prevent it.
  */
 export async function chatAdvise(env: Env, req: Request, chatId: string): Promise<Response> {
-  const body = await readJson<{ messages?: unknown; model?: unknown; provider?: unknown }>(req);
+  const body = await readJson<{
+    messages?: unknown;
+    model?: unknown;
+    provider?: unknown;
+    mode?: unknown;
+    reasoning?: unknown;
+  }>(req);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return badRequest('messages required');
   }
 
   const messages = asMessages(body.messages);
   if (typeof messages === 'string') return badRequest(messages);
+
+  const mode = asString(body?.mode).trim() === 'diagnose' ? 'diagnose' : 'advise';
+  const reasoning = body?.reasoning === true;
+  const requestedModel = asString(body?.model).trim() || undefined;
+  const requestedProvider = asString(body?.provider).trim() || undefined;
 
   const chat = await env.DB.prepare('SELECT id FROM chats WHERE id = ?')
     .bind(chatId)
@@ -43,33 +58,50 @@ export async function chatAdvise(env: Env, req: Request, chatId: string): Promis
       const stopHeartbeat = heartbeat(controller);
 
       try {
+        if (mode === 'diagnose') {
+          const turn = await chatDiagnose(env, {
+            chatId,
+            messages,
+            model: requestedModel,
+            provider: requestedProvider,
+            reasoning,
+            onPhase: (next) =>
+              send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'phase', phase: next }),
+            onDelta: (text) =>
+              send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'delta', text }),
+          });
+          send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'turn', turn });
+          return;
+        }
+
         const turn = await chatConsult(env, {
           chatId,
           messages,
+          reasoning,
           // The reader's own choice from the dock's picker; absent means the configured pair.
-          model: asString(body?.model).trim() || undefined,
+          model: requestedModel,
           // The dock's picker names the gateway too; model ids are not unique across them.
-          provider: asString(body?.provider).trim() || undefined,
+          provider: requestedProvider,
           onDelta: (fragment) => {
             buffer += fragment;
             const prefix = partialField(buffer, 'say');
             if (prefix !== null && prefix.length > emitted.length) {
               emitted = prefix;
-              send<ConsultFrame<ChatConsultTurn>>(controller, { type: 'delta', text: prefix });
+              send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'delta', text: prefix });
             }
 
             const next = phaseOf(buffer);
             if (next !== phase) {
               phase = next;
-              send<ConsultFrame<ChatConsultTurn>>(controller, { type: 'phase', phase });
+              send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'phase', phase });
             }
           },
         });
 
-        send<ConsultFrame<ChatConsultTurn>>(controller, { type: 'turn', turn });
+        send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'turn', turn });
       } catch (error) {
         try {
-          send<ConsultFrame<ChatConsultTurn>>(controller, {
+          send<ConsultFrame<ChatAdviseTurn>>(controller, {
             type: 'error',
             message: error instanceof Error ? error.message : String(error),
             code: 'chat_consult_failed',

@@ -1,5 +1,13 @@
 import { badRequest, json, notFound, readJson } from '../http';
 import { recall } from './recall';
+import {
+  addRule,
+  deleteRule,
+  isSuppressed,
+  loadRules,
+  ruleTerms,
+  updateRule,
+} from './rules';
 import { factStatusSql } from './facts';
 import { dateOrder } from './dates';
 import { summaryDateSpan } from '../../../src/lib/prompt/memoryBlock';
@@ -58,7 +66,7 @@ export async function listMemory(env: Env, chatId: string): Promise<Response> {
     .first<{ id: string }>();
   if (!chat) return notFound('chat not found');
 
-  const [summaries, facts, lastUser] = await Promise.all([
+  const [summaries, facts, lastUser, rules] = await Promise.all([
     // Newest coverage first: the arc/scene you just made is the one you want to read.
     env.DB.prepare(
       // `deleted` rides back on the row rather than filtering it out: the panel lists a
@@ -88,6 +96,7 @@ export async function listMemory(env: Env, chatId: string): Promise<Response> {
     )
       .bind(chatId)
       .first<{ content: string }>(),
+    loadRules(env, chatId).catch(() => []),
   ]);
 
   // The same call `buildPrompt` makes, with the same query and the same summary set, so
@@ -95,15 +104,23 @@ export async function listMemory(env: Env, chatId: string): Promise<Response> {
   // it. Failures degrade to an empty block: the viewer must not 500 because recall could
   // not run.
   const query = lastUser?.content ?? '';
+  const terms = ruleTerms(rules);
   let recalled: RecallHit[] = [];
   let rendered = '';
   try {
-    recalled = query.length > 0 ? await recall(env, chatId, query, 8) : [];
+    recalled = query.length > 0
+      ? await recall(env, chatId, query, 8, null, { suppressTerms: terms })
+      : [];
+    const keptSummaries = summaries.results.filter(
+      (row) => !isSuppressed(row.content, terms),
+    );
     rendered = renderMemoryBlock(
       {
+        rules: rules.map((rule) => rule.text),
         // The same newest-three-by-coverage set the prompt builder takes, so the block is
-        // the block rather than a recall-only excerpt of it.
-        summaries: [...summaries.results]
+        // the block rather than a recall-only excerpt of it. A rule removes the summaries
+        // that still carry the retired behaviour.
+        summaries: [...keptSummaries]
           .sort((a, b) => b.covers_to - a.covers_to)
           .slice(0, 3)
           .map((row) => ({
@@ -137,6 +154,7 @@ export async function listMemory(env: Env, chatId: string): Promise<Response> {
   const unpinnedRows = facts.results.filter((row) => row.pinned !== 1);
 
   return json({
+    rules,
     summaries: summaries.results,
     facts: [...pinnedRows, ...byWorldDate(unpinnedRows)],
     recalled,
@@ -230,6 +248,69 @@ export async function createFact(env: Env, req: Request): Promise<Response> {
     .run();
 
   return json({ id }, 201);
+}
+
+/**
+ * Create a standing boundary by hand.
+ *
+ * The fake "fact" workaround was to add a pinned fact that says "stop doing X". That works
+ * until a later extraction restates the habit as a fact, or until the old fact is recalled
+ * under a heading that reads as current state. A rule is the real object.
+ */
+export async function createRule(env: Env, req: Request): Promise<Response> {
+  const body = await readJson<{
+    chatId?: string;
+    text?: string;
+    terms?: unknown;
+  }>(req);
+  if (!body?.chatId || typeof body.text !== 'string' || body.text.trim().length === 0) {
+    return badRequest('chatId and text required');
+  }
+
+  const chat = await env.DB.prepare('SELECT id FROM chats WHERE id = ?')
+    .bind(body.chatId)
+    .first<{ id: string }>();
+  if (!chat) return notFound('chat not found');
+
+  const rule = await addRule(env, body.chatId, {
+    text: body.text,
+    terms: body.terms,
+    source: 'manual',
+  });
+  if (!rule) return badRequest('text required');
+  return json({ rule }, 201);
+}
+
+/** PATCH edits a rule's text, terms or active flag; DELETE removes it. */
+export async function mutateRule(
+  env: Env,
+  req: Request,
+  id: string,
+): Promise<Response> {
+  if (req.method === 'DELETE') {
+    const ok = await deleteRule(
+      env,
+      new URL(req.url).searchParams.get('chatId') ?? '',
+      id,
+    );
+    return ok ? json({ ok: true }) : notFound('rule not found');
+  }
+  if (req.method !== 'PATCH') return notFound();
+
+  const body = await readJson<{
+    chatId?: string;
+    text?: unknown;
+    terms?: unknown;
+    active?: unknown;
+  }>(req);
+  if (!body?.chatId) return badRequest('chatId required');
+
+  const ok = await updateRule(env, body.chatId, id, {
+    text: body.text,
+    terms: body.terms,
+    active: body.active,
+  });
+  return ok ? json({ ok: true }) : notFound('rule not found');
 }
 
 /**

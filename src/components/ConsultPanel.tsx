@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { streamConsult, type ConsultFrame } from '../lib/api';
+import { type ConsultPhase, streamConsult, type ConsultFrame } from '../lib/api';
 import type { CharacterCardJson, GreetingState, ParsedCard } from '../lib/cards/types';
 import { messageOf } from '../lib/hooks';
 import { handleComposerEnter } from '../lib/composer';
@@ -8,6 +8,7 @@ import { diffText, summarizeDiff, type DiffLine } from '../lib/text/diff';
 import { Markdown } from './Markdown';
 import { decodeConsultChoice } from '../lib/consultChoice';
 import { ConsultModelPicker, readConsultModel, storeConsultModel } from './ConsultModelPicker';
+import { ConsultReasoningToggle, readConsultReasoning, storeConsultReasoning } from './ConsultReasoning';
 import { useToast } from './Toast';
 
 /** One turn of the conversation, as the client holds it. Mirrors `ConsultMessage`. */
@@ -203,7 +204,7 @@ export function ConsultPanel({
    * required to be the first key, so the appearance of `question` or `card` is exactly the
    * moment the prose stops and the part the user is waiting for starts.
    */
-  const [phase, setPhase] = useState<'say' | 'question' | 'card'>('say');
+  const [phase, setPhase] = useState<ConsultPhase>('say');
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /**
@@ -214,6 +215,7 @@ export function ConsultPanel({
    * than in the picker keeps the value and the request in one place.
    */
   const [model, setModel] = useState<string | null>(() => readConsultModel('card'));
+  const [reasoning, setReasoning] = useState(() => readConsultReasoning('card'));
   // The stream in flight. The transport has always accepted a signal; nothing passed one, so
   // a consultant answer could not be stopped and ran to completion even after the pane was
   // closed — the reader paid for the rest of a reply they had walked away from.
@@ -307,6 +309,7 @@ export function ConsultPanel({
           // names its gateway, because the same model id can exist on two of them.
           model: model ? decodeConsultChoice(model).model : undefined,
           provider: model ? decodeConsultChoice(model).provider ?? undefined : undefined,
+          reasoning,
         },
         (frame: ConsultFrame) => {
           if (frame.type === 'delta') {
@@ -441,6 +444,14 @@ export function ConsultPanel({
             onChange={(next) => {
               setModel(next);
               storeConsultModel('card', next);
+            }}
+          />
+          <ConsultReasoningToggle
+            value={reasoning}
+            disabled={busy}
+            onChange={(next) => {
+              setReasoning(next);
+              storeConsultReasoning('card', next);
             }}
           />
           {mode === 'consult' && (

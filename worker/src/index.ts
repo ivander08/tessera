@@ -30,6 +30,7 @@ import {
   swipeMessage,
 } from './api/chat';
 import { chatsRoute } from './api/chats';
+import { diagnoseApplyRoute } from './api/diagnose';
 import { evalJudgeRoute } from './api/eval';
 import { proseFixRoute, proseStatusRoute } from './api/prose';
 import { exportRoute } from './api/export';
@@ -42,6 +43,8 @@ import {
   memoryEntryRoute,
   memoryJobsRoute,
   memoryRoute,
+  ruleEntryRoute,
+  ruleRoute,
 } from './api/memory';
 import { sceneRoute } from './api/scene';
 import { searchAllRoute, searchRoute } from './api/search';
@@ -193,6 +196,10 @@ async function route(req: Request, env: Env, url: URL, ctx: ExecutionContext): P
 
   const adviseMatch = /^\/api\/chats\/([^/]+)\/advise$/.exec(path);
   if (adviseMatch) return adviseRoute(req, env, decodeURIComponent(adviseMatch[1]));
+  const diagnoseApplyMatch = /^\/api\/chats\/([^/]+)\/diagnose\/apply$/.exec(path);
+  if (diagnoseApplyMatch) {
+    return diagnoseApplyRoute(env, req, decodeURIComponent(diagnoseApplyMatch[1]));
+  }
 
   const exportMatch = /^\/api\/chats\/([^/]+)\/export$/.exec(path);
   if (exportMatch) return exportRoute(req, env, decodeURIComponent(exportMatch[1]), url);
@@ -227,6 +234,11 @@ async function route(req: Request, env: Env, url: URL, ctx: ExecutionContext): P
   if (memoryCompactMatch) return memoryCompactRoute(req, env, decodeURIComponent(memoryCompactMatch[1]));
 
   if (path === '/api/memory/facts' && method === 'POST') return factRoute(req, env);
+  if (path === '/api/memory/rules' && method === 'POST') return ruleRoute(req, env);
+  const ruleMatch = /^\/api\/memory\/rules\/([^/]+)$/.exec(path);
+  if (ruleMatch) {
+    return ruleEntryRoute(req, env, decodeURIComponent(ruleMatch[1]));
+  }
 
   const memoryEntryMatch = /^\/api\/memory\/(facts|summaries)\/([^/]+)$/.exec(path);
   if (memoryEntryMatch) {

@@ -1,4 +1,5 @@
 import { settingsForChat } from './settings';
+import { loadRules } from './rules';
 import { complete } from '../cheap';
 import { estimateTokens } from '../../../src/lib/tokenEstimate';
 
@@ -32,6 +33,8 @@ const SYSTEM = [
   '- Keep concrete specifics: names, places, objects, numbers, dates, promises, injuries,',
   '  debts, and anything a character learned or believes (including wrong beliefs).',
   '- Keep unresolved threads; drop resolved ones that no longer bear on the story.',
+  '- A reader boundary is resolved, not an open thread. If a behaviour was retired, say it',
+  '  is retired; never present it as a current habit or a running joke.',
   '- Prefer continuity over atmosphere: what changed, and what is still owed.',
   '- Write in the third person, past tense, as prose. No lists, no headings, no preamble.',
 ].join('\n');
@@ -96,10 +99,14 @@ export async function consolidate(env: Env, chatId: string): Promise<Consolidate
     })
     .join('\n\n');
 
+  const rules = await loadRules(env, chatId).catch(() => []);
+  const boundaries = rules.length > 0
+    ? `Reader boundaries (these override the story; never present a retired behaviour as current):\n${rules.map((rule) => `- ${rule.text}`).join('\n')}\n\n`
+    : '';
   const reply = await complete(env, {
     settings: await settingsForChat(env, chatId),
     system: SYSTEM,
-    user: transcript,
+    user: `${boundaries}${transcript}`,
     maxTokens: 900,
   });
   const content = reply.text.trim();

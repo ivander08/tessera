@@ -21,6 +21,8 @@ import {
   renderVocalisation,
 } from '../../src/lib/prompt/craftBlock';
 import { recall } from './memory/recall';
+import { recentPhrases } from '../../src/lib/prose/guard';
+import { isSuppressed, loadRules, ruleTerms } from './memory/rules';
 import { summaryDateSpan } from '../../src/lib/prompt/memoryBlock';
 import { loadStateForTurn } from './state/update';
 import type { StatePoint } from './turn';
@@ -721,7 +723,7 @@ async function buildStateBlock(
  * Failures degrade to "no memory this turn" rather than failing the turn: a missing FTS
  * index or an unconfigured summarizer must not cost the user their reply.
  */
-async function buildMemoryBlock(
+export async function buildMemoryBlock(
   env: Env,
   chatId: string,
   query: string,
@@ -741,8 +743,14 @@ async function buildMemoryBlock(
   }
 
   try {
-    const [hits, summaries] = await Promise.all([
-      recall(env, chatId, query, 8, beforeSeq),
+    // A broken rules row costs the boundary, not the whole memory block. Rules are checked
+    // before recall so their terms can remove the rows they retired; the block itself is
+    // rendered from what survives.
+    const rules = await loadRules(env, chatId).catch(() => []);
+    const terms = ruleTerms(rules);
+
+    const [hits, summaries, recentReplies] = await Promise.all([
+      recall(env, chatId, query, 8, beforeSeq, { suppressTerms: terms }),
       env.DB.prepare(
         // Two bounds, for two different ways a summary can be wrong here.
         //
@@ -774,7 +782,7 @@ async function buildMemoryBlock(
               AND EXISTS (SELECT 1 FROM path WHERE path.seq = summaries.covers_to)
               AND summaries.deleted = 0
               AND tier = 'scene'
-            ORDER BY covers_to DESC LIMIT 3
+            ORDER BY covers_to DESC LIMIT 8
          )
          UNION ALL
          SELECT id, tier, content, covers_date_from, covers_date_to FROM (
@@ -785,21 +793,41 @@ async function buildMemoryBlock(
               AND EXISTS (SELECT 1 FROM path WHERE path.seq = summaries.covers_to)
               AND summaries.deleted = 0
               AND tier = 'arc'
-            ORDER BY covers_to DESC LIMIT 2
+            ORDER BY covers_to DESC LIMIT 6
          )`,
       )
         .bind(chatId, beforeSeq)
         .all<{
           id: string;
+          tier: 'scene' | 'arc';
           content: string;
           covers_date_from: string | null;
           covers_date_to: string | null;
         }>(),
+      env.DB.prepare(
+        `${VISIBLE_PATH_SEQ_CTE}
+         SELECT m.content FROM messages m JOIN path ON path.seq = m.seq
+          WHERE m.chat_id = ?1 AND m.role = 'assistant' AND m.deleted = 0
+            AND (?2 IS NULL OR m.seq < ?2)
+          ORDER BY m.seq DESC LIMIT 3`,
+      )
+        .bind(chatId, beforeSeq)
+        .all<{ content: string }>(),
     ]);
+
+    const keptSummaries = summaries.results.filter(
+      (row) => !isSuppressed(row.content, terms),
+    );
+    const visibleSummaries = [
+      ...keptSummaries.filter((row) => row.tier === 'scene').slice(0, 3),
+      ...keptSummaries.filter((row) => row.tier === 'arc').slice(0, 2),
+    ];
 
     return renderMemoryBlock(
       {
-        summaries: summaries.results.map((row) => ({
+        rules: rules.map((rule) => rule.text),
+        avoid: recentPhrases(recentReplies.results.map((row) => row.content)),
+        summaries: visibleSummaries.map((row) => ({
           kind: 'summary' as const,
           refId: row.id,
           text: row.content,
@@ -820,7 +848,7 @@ async function buildMemoryBlock(
   }
 }
 
-async function loadCalibration(env: Env, model: string | null): Promise<number> {
+export async function loadCalibration(env: Env, model: string | null): Promise<number> {
   if (!model) return 1;
   const row = await env.DB.prepare('SELECT factor FROM token_calibration WHERE model = ?')
     .bind(model)

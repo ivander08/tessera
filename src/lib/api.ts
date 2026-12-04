@@ -93,7 +93,7 @@ export interface NormalizedUsage {
 }
 
 /** Which part of the reply the stream has reached. Mirrors `ConsultPhase` in the worker. */
-export type ConsultPhase = 'say' | 'question' | 'card';
+export type ConsultPhase = 'say' | 'question' | 'card' | 'planning' | 'reading';
 
 /**
  * The consult stream's protocol. Shared by BOTH consultants — the card consultant and the
@@ -126,6 +126,8 @@ export async function streamConsult(
     model?: string;
     /** The gateway that model belongs to. The id alone is ambiguous across providers. */
     provider?: string;
+    /** Ask the provider for its reasoning channel on this consult. */
+    reasoning?: boolean;
   },
   onFrame: (frame: ConsultFrame) => void,
   options: { signal?: AbortSignal } = {},
@@ -164,6 +166,10 @@ export async function streamChatConsult<T>(
     model?: string;
     /** The gateway that model belongs to. */
     provider?: string;
+    /** The dock's mode: next-line advice, or a chat diagnosis. */
+    mode?: 'advise' | 'diagnose';
+    /** Ask the provider for its reasoning channel on this consult. */
+    reasoning?: boolean;
   },
   onFrame: (frame: ConsultFrame<T>) => void,
   options: { signal?: AbortSignal } = {},

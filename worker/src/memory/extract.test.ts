@@ -557,3 +557,41 @@ describe('extractFacts — in-world dates', () => {
     expect(rows[1].at).toBeNull();
   });
 });
+
+describe('extractFacts boundaries', () => {
+  test('writes a standing rule and retires the habit it names', async () => {
+    const { env, db } = makeEnv();
+    seedFact(db, 'f1', "Sydney counted Ivander's 'I love you' with 'Love you too. Fourteen.'");
+
+    stubProvider(
+      JSON.stringify({
+        facts: [],
+        events: [],
+        rules: [
+          {
+            text: 'Never count, number, or mention the I-love-you count again.',
+            terms: ['fourteen', 'the count'],
+          },
+        ],
+        supersede: [{ id: 1, reason: 'the reader retired the habit' }],
+      }),
+    );
+
+    const result = await extractFacts(env, 'chat-1', 0, 9999);
+    expect(result).toEqual({ added: 0, superseded: 1 });
+
+    const rules = db
+      .query('SELECT text, terms, source FROM rules')
+      .all() as Array<{ text: string; terms: string; source: string }>;
+    expect(rules).toHaveLength(1);
+    expect(rules[0]?.text).toContain('Never count');
+    expect(JSON.parse(rules[0]?.terms ?? '[]')).toEqual(['fourteen', 'the count']);
+    expect(rules[0]?.source).toBe('extracted');
+    expect(factsOf(db)).toEqual([
+      {
+        text: "Sydney counted Ivander's 'I love you' with 'Love you too. Fourteen.'",
+        status: 'superseded',
+      },
+    ]);
+  });
+});

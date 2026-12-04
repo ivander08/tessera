@@ -1,6 +1,7 @@
 import { buildMatchQuery, matchTerms } from './fts';
 import { VISIBLE_PATH_SEQ_CTE } from '../branch';
 import { factIsTrueSql } from './facts';
+import { isSuppressed } from './rules';
 import { summaryDateSpan } from '../../../src/lib/prompt/memoryBlock';
 
 export type { RecallHit, RecallKind } from '../../../src/lib/memoryTypes';
@@ -76,11 +77,18 @@ export async function recall(
   query: string,
   limit: number,
   beforeSeq: number | null = null,
+  options: { suppressTerms?: string[] } = {},
 ): Promise<RecallHit[]> {
   const match = buildMatchQuery(query);
   // `MATCH ''` is an fts5 syntax error, not an empty result. An empty query also has
   // nothing to rank against, so pinned facts are not returned either.
   if (match.length === 0 || limit <= 0) return [];
+
+  // A suppressed row is filtered after ranking. Fetching more than the caller asked for
+  // makes a rule cost a few weak hits rather than emptying the section: without this, a
+  // banned topic at the top of eight could leave "Established facts" with nothing.
+  const suppressTerms = options.suppressTerms ?? [];
+  const fetchLimit = suppressTerms.length > 0 ? Math.max(limit * 2, limit) : limit;
 
   // The summary read cannot use FTS — `summaries` has no index and does not need one for a
   // handful of rows — so it gets the same terms as LIKE patterns instead. They come from
@@ -109,7 +117,7 @@ export async function recall(
         ORDER BY score
         LIMIT ?3`,
     )
-      .bind(chatId, match, limit, beforeSeq)
+      .bind(chatId, match, fetchLimit, beforeSeq)
       .all<FtsRow>(),
 
     env.DB.prepare(
@@ -137,7 +145,7 @@ export async function recall(
         ORDER BY score
         LIMIT ?3`,
     )
-      .bind(chatId, match, limit, beforeSeq)
+      .bind(chatId, match, fetchLimit, beforeSeq)
       .all<FactFtsRow>(),
 
     env.DB.prepare(
@@ -164,7 +172,7 @@ export async function recall(
         ORDER BY covers_to DESC
         LIMIT ?${termCount + 3}`,
     )
-      .bind(chatId, ...terms, beforeSeq, limit)
+      .bind(chatId, ...terms, beforeSeq, fetchLimit)
       .all<SummaryFtsRow>(),
 
     env.DB.prepare(
@@ -224,11 +232,14 @@ export async function recall(
       score: 0,
       at: summaryDateSpan(row.covers_date_from, row.covers_date_to),
     })),
-  ]);
+  ]).filter((entry) => !isSuppressed(entry.text, suppressTerms));
 
   const seen = new Set<string>();
   const out: RecallHit[] = [];
+  let pinnedCount = 0;
   for (const row of pinned.results) {
+    if (isSuppressed(row.text, suppressTerms)) continue;
+    pinnedCount += 1;
     seen.add(`fact:${row.id}`);
     out.push({
       kind: row.kind === 'event' ? 'event' : 'fact',
@@ -239,7 +250,7 @@ export async function recall(
     });
   }
   for (const entry of matched) {
-    if (out.length >= limit + pinned.results.length) break;
+    if (out.length >= limit + pinnedCount) break;
     if (seen.has(`${entry.kind}:${entry.refId}`)) continue;
     seen.add(`${entry.kind}:${entry.refId}`);
     out.push(entry);

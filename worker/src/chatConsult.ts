@@ -4,6 +4,7 @@ import { loadStateForViewer } from './state/update';
 import { loadPathTail, type BranchRow } from './branch';
 import { loadSceneSetup } from './scene';
 import { recall } from './memory/recall';
+import { isSuppressed, loadRules, ruleTerms } from './memory/rules';
 import { summaryDateSpan } from '../../src/lib/prompt/memoryBlock';
 import { settingsForChat } from './memory/settings';
 import { streamCheap } from './cheap';
@@ -35,13 +36,13 @@ export interface ChatConsultTurn {
 }
 
 /** How much of the visible path the consultant reads. The narrator's minimum window is 40. */
-const TRANSCRIPT_ROWS = 40;
+const TRANSCRIPT_ROWS = 80;
 /** Ceiling for the character block, in estimated tokens. */
 const CHARACTER_TOKENS = 1200;
 /** Ceiling for the rendered world state. */
 const STATE_TOKENS = 400;
 /** Ceiling for the rendered memory block. */
-const MEMORY_TOKENS = 600;
+const MEMORY_TOKENS = 1200;
 /** Ceiling for the transcript block. */
 const TRANSCRIPT_TOKENS = 2000;
 
@@ -68,6 +69,8 @@ export async function chatConsult(
     model?: string;
     /** The gateway that model belongs to. See `streamCheap`'s `provider`. */
     provider?: string;
+    /** Ask the provider for its reasoning channel on this consult. */
+    reasoning?: boolean;
   },
 ): Promise<ChatConsultTurn> {
   const [settings, context] = await Promise.all([
@@ -75,6 +78,9 @@ export async function chatConsult(
     chatConsultContext(env, opts.chatId),
   ]);
   const { system, blocks } = context;
+  const effective = opts.reasoning
+    ? { ...settings, disableReasoning: false }
+    : settings;
 
   // Every block is its own system message, matching how `assemble` layers the narrator's
   // context: the model reads them as context rather than as something the reader said.
@@ -105,7 +111,7 @@ export async function chatConsult(
       // The chat's own preset decides the model for its consultant: this answers questions
       // about one scene, and a reader who set that chat's preset to a stronger model
       // expects it to be the one answering.
-      { system, messages, maxTokens: 4096, json: true, settings, model: opts.model, provider: opts.provider },
+      { system, messages, maxTokens: 8192, json: true, settings: effective, model: opts.model, provider: opts.provider },
       onDelta,
     );
 
@@ -339,7 +345,7 @@ function parseQuestion(value: unknown): ChatConsultTurn['question'] {
 }
 
 /** The stored card, or null when the row is missing or its JSON is unreadable. */
-function parseCard(json: string | undefined): Record<string, unknown> | null {
+export function parseCard(json: string | undefined): Record<string, unknown> | null {
   if (!json) return null;
   try {
     return asRecord(JSON.parse(json));
@@ -369,7 +375,7 @@ function renderFields(fields: Array<{ name: string; value: string }>): string {
  * personality already state — then the description is truncated, because it is the one
  * field long enough to survive a cut.
  */
-function characterBlock(card: Record<string, unknown>): string {
+export function characterBlock(card: Record<string, unknown>): string {
   const fields = [
     { name: 'Name', value: asString(card.name).trim() },
     { name: 'Description', value: asString(card.description).trim() },
@@ -394,7 +400,7 @@ function characterBlock(card: Record<string, unknown>): string {
 }
 
 /** The reader's own character, omitted entirely when the chat has no persona. */
-function personaBlock(name: string, description: string | null): string {
+export function personaBlock(name: string, description: string | null): string {
   const text = (description ?? '').trim();
   return text.length > 0
     ? `Persona (the reader's character):\nName: ${name}\nDescription: ${text}`
@@ -413,8 +419,12 @@ async function memoryBlock(env: Env, chatId: string, rows: BranchRow[]): Promise
   const query = lastUser?.content ?? '';
 
   try {
+    const rules = await loadRules(env, chatId).catch(() => []);
+    const terms = ruleTerms(rules);
     const [hits, summaries] = await Promise.all([
-      query.trim().length > 0 ? recall(env, chatId, query, 8) : Promise.resolve([] as RecallHit[]),
+      query.trim().length > 0
+        ? recall(env, chatId, query, 8, null, { suppressTerms: terms })
+        : Promise.resolve([] as RecallHit[]),
       env.DB.prepare(
         `SELECT id, content, covers_date_from, covers_date_to FROM summaries WHERE chat_id = ?
           ORDER BY covers_to DESC LIMIT 3`,
@@ -428,9 +438,13 @@ async function memoryBlock(env: Env, chatId: string, rows: BranchRow[]): Promise
         }>(),
     ]);
 
+    const keptSummaries = summaries.results.filter(
+      (row) => !isSuppressed(row.content, terms),
+    );
     return renderMemoryBlock(
       {
-        summaries: summaries.results.map((row) => ({
+        rules: rules.map((rule) => rule.text),
+        summaries: keptSummaries.map((row) => ({
           kind: 'summary' as const,
           refId: row.id,
           text: row.content,
@@ -462,7 +476,7 @@ async function memoryBlock(env: Env, chatId: string, rows: BranchRow[]): Promise
  * The cap drops from the OLDEST end: the reader is asking about the current moment, so the
  * newest lines are the ones worth the tokens.
  */
-function transcriptBlock(rows: BranchRow[], cardName: string, personaName: string | null): string {
+export function transcriptBlock(rows: BranchRow[], cardName: string, personaName: string | null, maxTokens = TRANSCRIPT_TOKENS): string {
   const lines = rows.map((row) => {
     if (row.role === 'user') return `${personaName ?? 'User'}: ${row.content}`;
     if (row.role === 'system') return row.content;
@@ -472,7 +486,7 @@ function transcriptBlock(rows: BranchRow[], cardName: string, personaName: strin
 
   let start = 0;
   let text = lines.join('\n');
-  while (start < lines.length - 1 && estimateTokens(text) > TRANSCRIPT_TOKENS) {
+  while (start < lines.length - 1 && estimateTokens(text) > maxTokens) {
     start++;
     text = lines.slice(start).join('\n');
   }

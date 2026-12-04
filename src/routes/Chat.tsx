@@ -1828,6 +1828,7 @@ export default function Chat() {
               session={consultSession}
               onSession={setConsultSession}
               onUse={useAdvice}
+              onChanged={reload}
               onClose={() => setConsultOpen(false)}
               dragHandlers={dragHandlers}
             />

@@ -11,7 +11,7 @@
  * reply that ran past its own length setting. Anything subtler is left to the reader.
  */
 
-export type GuardKind = 'banned' | 'opening' | 'andChain' | 'length';
+export type GuardKind = 'banned' | 'opening' | 'andChain' | 'repetition' | 'length';
 
 export interface GuardViolation {
   kind: GuardKind;
@@ -136,6 +136,22 @@ export function firstSentence(text: string): string {
   return trimmed;
 }
 
+
+/**
+ * The opening shape of the last few replies, for the narrator's tail.
+ *
+ * The craft block already says "never open two replies the same way"; this is the same rule
+ * with the actual openings attached. A model that sees its three previous first sentences
+ * has a concrete shape to avoid, which is stronger than an adjective.
+ */
+export function recentPhrases(previous: string[], limit = 3): string[] {
+  return previous
+    .slice(0, limit)
+    .map((reply) => firstSentence(reply).replace(/\s+/g, ' ').trim())
+    .filter((line) => line.length > 0)
+    .map((line) => (line.length > 180 ? `${line.slice(0, 180)}…` : line));
+}
+
 function shingles(words: string[], size: number): string[] {
   const out: string[] = [];
   for (let i = 0; i + size <= words.length; i += 1) out.push(words.slice(i, i + size).join(' '));
@@ -181,6 +197,38 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
           snippet: first.slice(0, 160),
         });
         break;
+      }
+    }
+  }
+
+  // Repetition anywhere in the narration, not only the opening. The opening check catches
+  // the most visible form; this catches the same gesture or sentence arriving four paragraphs
+  // later, which is the one the reader experiences as "she keeps doing the same thing".
+  // Four words and at least two content words: a shared "in the dark" is not a tic.
+  if ((options.previous ?? []).length > 0) {
+    const currentWords = lowerNarration.match(/[a-z0-9']+/g) ?? [];
+    if (currentWords.length >= 4) {
+      const previousShingles = new Set<string>();
+      for (const previous of options.previous ?? []) {
+        const prevNarration = splitDialogue(previous).narration.toLowerCase();
+        const prevWords = prevNarration.match(/[a-z0-9']+/g) ?? [];
+        for (const shingle of shingles(prevWords, 4)) previousShingles.add(shingle);
+      }
+      const repeated = shingles(currentWords, 4).find((shingle) => {
+        if (!previousShingles.has(shingle)) return false;
+        if (first.toLowerCase().includes(shingle)) return false;
+        const content = shingle.split(' ').filter((word) => STOP_WORDS[word] !== true);
+        return content.length >= 2;
+      });
+      if (repeated) {
+        const sentence = narration
+          .split(/(?<=[.!?])\s+|\n+/)
+          .find((entry) => entry.toLowerCase().includes(repeated));
+        violations.push({
+          kind: 'repetition',
+          detail: `repeats a recent phrase: "${repeated}"`,
+          snippet: (sentence ?? repeated).slice(0, 160),
+        });
       }
     }
   }

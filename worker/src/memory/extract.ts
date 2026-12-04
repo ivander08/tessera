@@ -1,4 +1,5 @@
 import { settingsForChat } from './settings';
+import { addRule } from './rules';
 import { complete, parseJsonReply } from '../cheap';
 import { asRecord } from '../../../src/lib/json';
 import { visiblePathCte } from '../branch';
@@ -54,6 +55,15 @@ const SYSTEM = [
   'current moment, or anything you inferred rather than read. If the transcript does not',
   'state it plainly, it is not a fact.',
   '',
+  'A RULE is a standing instruction from the READER about what the narrator must do or',
+  'must never do again: "stop counting", "never mention the count again", "don\'t bring up',
+  'my ex", "do not narrate my thoughts". It is NOT a command a character gives inside the',
+  'scene, and NOT a one-time request that is already satisfied in the scene. Extract a rule',
+  'only when a user line states it as a boundary for future replies. Put the words that',
+  'identify the retired material in "terms" — short, specific substrings such as "fourteen",',
+  '"the count", "my ex" — so the old memories can be suppressed. If a rule retires a',
+  'behaviour that an existing fact describes, name that fact in "supersede" as well.',
+  '',
   'Every line of the transcript is prefixed with the in-world date and time it happened,',
   'like "[Wednesday, 30 September 2026, 05:34]". Use those prefixes for "when" and "at".',
   'If a line has no prefix, no clock was recorded for it — use null, never guess.',
@@ -61,6 +71,7 @@ const SYSTEM = [
   'Reply with a JSON object:',
   '  {"facts": [{"text": "...", "subject": "...", "at": "..."}],',
   '   "events": [{"text": "...", "subject": "...", "at": "..."}],',
+  '   "rules": [{"text": "...", "terms": ["..."]}],',
   '   "supersede": [{"id": 1, "reason": "..."}]}',
   '',
   '  "facts"     new facts this transcript establishes. Empty array if none. Each "text"',
@@ -70,11 +81,15 @@ const SYSTEM = [
   '  "events"    things that HAPPENED at a moment, with the date they happened. Write',
   '              "text" as one sentence in the past tense naming what happened and who',
   '              was involved. An event is never superseded and is never restated.',
-  '  "supersede" numbers of existing facts this transcript proves FALSE — a number that',
-  '              changed, a description corrected, a belief shown to be wrong. Use ONLY',
-  '              the numbers you were given, from the list below. A fact that is merely',
-  '              old, or that this transcript does not mention, is NOT superseded. Never',
-  '              supersede an EVENT: an event cannot become false, it only happened.',
+  '  "rules"     standing boundaries the READER stated for future replies. Empty array if',
+  '              none. "terms" are short, specific substrings used to suppress memories.',
+  '              A rule is not an event and is not restated as a fact.',
+  '  "supersede" numbers of existing facts this transcript proves FALSE or explicitly',
+  '              RETIRES by a reader rule — a number that changed, a description corrected,',
+  '              a belief shown to be wrong, a habit the reader ended. Use ONLY the numbers',
+  '              you were given, from the list below. A fact that is merely old, or that',
+  '              this transcript does not mention, is NOT superseded. Never supersede an',
+  '              EVENT: an event cannot become false, it only happened.',
   '',
   'Rules:',
   '- Report only what the transcript states. Never invent, infer, or embellish.',
@@ -264,7 +279,7 @@ export async function extractFacts(
       '',
       'Reply with the JSON object only.',
     ].join('\n'),
-    maxTokens: 1400,
+    maxTokens: 1800,
     json: true,
   });
 
@@ -389,6 +404,21 @@ export async function extractFacts(
   ];
 
   if (statements.length > 0) await env.DB.batch(statements);
+
+  // Standing boundaries are written after the facts so a rule that retires a behaviour
+  // lands in the same extraction as the fact update. Three is the ceiling: an extractor
+  // that mistakes in-scene dialogue for a reader instruction must not fill the panel.
+  for (const entry of asArray(record.rules).slice(0, 3)) {
+    const item = asRecord(entry);
+    const text = typeof item?.text === 'string' ? item.text.trim() : '';
+    if (text.length === 0) continue;
+    await addRule(env, chatId, {
+      text,
+      terms: item?.terms,
+      source: 'extracted',
+      createdAtSeq: toSeq,
+    });
+  }
 
   return { added: inserts.length, superseded: targets.length };
 }

@@ -6,7 +6,7 @@ import { AppBar, BackLink } from '../components/AppBar';
 import { ConfirmPrompt } from '../components/ConfirmPrompt';
 import { useToast } from '../components/Toast';
 import { summaryDateSpan } from '../lib/prompt/memoryBlock';
-import type { RecallHit } from '../lib/memoryTypes';
+import type { MemoryRule, RecallHit } from '../lib/memoryTypes';
 import type { SceneSetup } from '../lib/scene/setup';
 
 /**
@@ -53,6 +53,8 @@ interface FactEntry {
 }
 
 interface MemoryPayload {
+  /** Standing instructions that override the story below them. */
+  rules: MemoryRule[];
   summaries: SummaryEntry[];
   facts: FactEntry[];
   /** The recall hits the narrator was given for the most recent reader message. */
@@ -153,6 +155,7 @@ export default function Memory({ embedded = false }: { embedded?: boolean } = {}
 
         {data && (
           <>
+            <RulesSection chatId={id} rules={data.rules} onChanged={refresh} />
             {memoryMode === 'box' && (
               <p className="note" style={{ marginTop: 0 }}>
                 The memory engine is paused for this chat. What you see below is kept, but the
@@ -1070,6 +1073,224 @@ interface CompactProposal {
   ops: CompactOp[];
   examined: number;
   remaining: number;
+}
+
+/**
+ * Standing boundaries: the layer above facts.
+ *
+ * A fact can be historically true and still be retired by the reader. "Sydney counted to
+ * fourteen" is a fact about what happened; "never count the I-love-yous again" is a rule
+ * about what may happen next. The text is always sent; the terms remove matching memories
+ * from recall so the old habit is not re-taught alongside the instruction.
+ */
+function RulesSection({
+  chatId,
+  rules,
+  onChanged,
+}: {
+  chatId: string;
+  rules: MemoryRule[];
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [terms, setTerms] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState('');
+  const [draftTerms, setDraftTerms] = useState('');
+  const [deleting, setDeleting] = useState<MemoryRule | null>(null);
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    const value = text.trim();
+    if (!value) return;
+    setBusy(true);
+    try {
+      await apiJson('/api/memory/rules', {
+        method: 'POST',
+        body: JSON.stringify({ chatId, text: value, terms }),
+      });
+      setText('');
+      setTerms('');
+      toast.success('Boundary added.');
+      onChanged();
+    } catch (cause) {
+      toast.failure(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function beginEdit(rule: MemoryRule) {
+    setEditing(rule.id);
+    setDraftText(rule.text);
+    setDraftTerms(rule.terms.join(', '));
+  }
+
+  async function save(rule: MemoryRule) {
+    const value = draftText.trim();
+    if (!value) return;
+    setBusy(true);
+    try {
+      await apiJson(`/api/memory/rules/${encodeURIComponent(rule.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ chatId, text: value, terms: draftTerms }),
+      });
+      setEditing(null);
+      toast.success('Boundary saved.');
+      onChanged();
+    } catch (cause) {
+      toast.failure(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(rule: MemoryRule) {
+    setBusy(true);
+    try {
+      await apiJson(
+        `/api/memory/rules/${encodeURIComponent(rule.id)}?chatId=${encodeURIComponent(chatId)}`,
+        { method: 'DELETE' },
+      );
+      setDeleting(null);
+      toast.success('Boundary deleted.');
+      onChanged();
+    } catch (cause) {
+      toast.failure(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="section">
+      <span className="eyebrow">
+        Boundaries <span className="data">{rules.length}</span>
+      </span>
+      <p className="sheet-sub" style={{ marginTop: 4 }}>
+        Standing instructions that override the story. They are sent every turn. Optional
+        suppression terms remove matching facts, events, messages and summaries from recall,
+        so a retired habit cannot be re-taught by the old memory.
+      </p>
+
+      <form onSubmit={add} style={{ marginBottom: 14 }}>
+        <input
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder="Never count, number, or mention the I-love-you count."
+          className="field"
+          style={{ width: '100%', marginBottom: 8 }}
+          disabled={busy}
+        />
+        <div className="flex gap-2" style={{ alignItems: 'center' }}>
+          <input
+            value={terms}
+            onChange={(event) => setTerms(event.target.value)}
+            placeholder="Suppression terms, comma-separated (optional): fourteen, count"
+            className="field"
+            style={{ flex: 1, minWidth: 0 }}
+            disabled={busy}
+          />
+          <button type="submit" className="btn primary" disabled={busy || text.trim().length === 0}>
+            Add
+          </button>
+        </div>
+      </form>
+
+      {rules.length === 0 ? (
+        <div className="empty">No boundaries yet.</div>
+      ) : (
+        rules.map((rule) => (
+          <div
+            key={rule.id}
+            className="panel panel-pad"
+            style={{ marginBottom: 8 }}
+          >
+            {editing === rule.id ? (
+              <>
+                <textarea
+                  value={draftText}
+                  onChange={(event) => setDraftText(event.target.value)}
+                  className="field"
+                  rows={3}
+                  style={{ width: '100%', marginBottom: 8 }}
+                  aria-label="Boundary text"
+                />
+                <input
+                  value={draftTerms}
+                  onChange={(event) => setDraftTerms(event.target.value)}
+                  className="field"
+                  placeholder="Suppression terms, comma-separated"
+                  style={{ width: '100%', marginBottom: 8 }}
+                  aria-label="Suppression terms"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={busy || draftText.trim().length === 0}
+                    onClick={() => void save(rule)}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    disabled={busy}
+                    onClick={() => setEditing(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{rule.text}</p>
+                <p className="form-hint" style={{ marginTop: 6 }}>
+                  {rule.terms.length > 0
+                    ? `Suppresses: ${rule.terms.join(', ')}`
+                    : 'No suppression terms'}
+                  {rule.source !== 'manual' ? ` · learned by ${rule.source}` : ''}
+                </p>
+                <div className="flex gap-2" style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    disabled={busy}
+                    onClick={() => beginEdit(rule)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="btn quiet danger"
+                    disabled={busy}
+                    onClick={() => setDeleting(rule)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        ))
+      )}
+
+      {deleting && (
+        <ConfirmPrompt
+          title="Delete this boundary"
+          message={`Delete "${deleting.text}"? The narrator will stop being told it, and any memories it was suppressing will be eligible for recall again.`}
+          confirmLabel="Delete"
+          busy={busy}
+          danger
+          onConfirm={() => void remove(deleting)}
+          onCancel={() => setDeleting(null)}
+        />
+      )}
+    </section>
+  );
 }
 
 /**

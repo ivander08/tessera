@@ -37,6 +37,7 @@ export const TEST_MIGRATIONS = [
   '0018_memory_deleted.sql',
   '0019_message_source.sql',
   '0020_message_prose_status.sql',
+  '0021_memory_rules.sql',
 ];
 
 /**

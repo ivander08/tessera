@@ -4,9 +4,11 @@ import {
   compactApplyRoute,
   compactRoute,
   createFact,
+  createRule,
   listMemory,
   listMemoryJobs,
   mutateMemory,
+  mutateRule,
 } from '../memory/api';
 
 /** `GET /api/chats/:chatId/memory`. */
@@ -24,6 +26,20 @@ export async function memoryJobsRoute(req: Request, env: Env, chatId: string): P
 /** `POST /api/memory/facts` — a fact the reader wrote by hand. */
 export async function factRoute(req: Request, env: Env): Promise<Response> {
   return createFact(env, req);
+}
+
+/** `POST /api/memory/rules` — a standing boundary the reader wrote by hand. */
+export async function ruleRoute(req: Request, env: Env): Promise<Response> {
+  return createRule(env, req);
+}
+
+/** `PATCH`/`DELETE /api/memory/rules/:id?chatId=…`. */
+export async function ruleEntryRoute(
+  req: Request,
+  env: Env,
+  id: string,
+): Promise<Response> {
+  return mutateRule(env, req, id);
 }
 
 /** `PATCH`/`DELETE /api/memory/(facts|summaries)/:id`. */

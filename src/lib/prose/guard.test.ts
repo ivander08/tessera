@@ -4,6 +4,7 @@ import {
   firstSentence,
   learnFromEdit,
   preservesDialogue,
+  recentPhrases,
   splitDialogue,
 } from './guard';
 
@@ -57,6 +58,22 @@ describe('detectViolations', () => {
     const reply = 'The mattress has given up pretending. She does not slow down.';
     const found = detectViolations(reply, { previous: [previous] });
     expect(found.some((entry) => entry.kind === 'opening')).toBe(false);
+  });
+
+  test('flags a repeated phrase in the body, not only the opening', () => {
+    const previous =
+      'She sets the mug down. The rain keeps up against the window. The kettle ticks as it cools.';
+    const reply =
+      'The room is quiet. The rain keeps up against the window. She waits for an answer.';
+    const found = detectViolations(reply, { previous: [previous] });
+    expect(found.some((entry) => entry.kind === 'repetition')).toBe(true);
+  });
+
+  test('does not flag a four-word phrase made only of function words', () => {
+    const previous = 'It was in the dark.';
+    const reply = 'She waits. It was in the dark.';
+    const found = detectViolations(reply, { previous: [previous] });
+    expect(found.some((entry) => entry.kind === 'repetition')).toBe(false);
   });
 
   test('flags three ands in one narration sentence, not in dialogue', () => {
@@ -118,6 +135,18 @@ describe('preservesDialogue', () => {
     const before = '"You asked." "Say it."';
     const after = '"You asked. Say it."';
     expect(preservesDialogue(before, after)).toBe(false);
+  });
+});
+
+describe('recentPhrases', () => {
+  test('keeps the opening shapes and skips dialogue openings', () => {
+    expect(
+      recentPhrases([
+        'She sets the mug down. Then she leaves.',
+        '"Fine." She leaves.',
+        'He waits by the door. The kettle ticks.',
+      ]),
+    ).toEqual(['She sets the mug down.', 'He waits by the door.']);
   });
 });
 

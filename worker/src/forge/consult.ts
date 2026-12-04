@@ -588,6 +588,8 @@ export async function consult(
     model?: string;
     /** The gateway that model belongs to. See `streamCheap`'s `provider`. */
     provider?: string;
+    /** Ask the provider for its reasoning channel on this consult. */
+    reasoning?: boolean;
     /**
      * Called when the silent repair starts.
      *
@@ -605,6 +607,9 @@ export async function consult(
   // the preset is what says how many. Without it every consult call falls back to the
   // transport's 4096 floor, which is what produced "ran out of output budget".
   const settings = await loadEffectiveSettings(env, null).catch(() => null);
+  const effective = settings && opts.reasoning
+    ? { ...settings, disableReasoning: false }
+    : settings;
 
   const messages: WireMessage[] = [];
   // The card goes in as a system message rather than in the first user turn: it is context
@@ -643,7 +648,7 @@ export async function consult(
       // plus a long question turn was then cut off mid-JSON, which surfaces as "ran out of
       // output budget" and loses a perfectly good answer. The ceiling is the configured one
       // (`cheapMaxTokens`), and this is the request's own request within it.
-      { system, messages, maxTokens: 8192, json: true, model: opts.model, provider: opts.provider, settings: settings ?? undefined },
+      { system, messages, maxTokens: 8192, json: true, model: opts.model, provider: opts.provider, settings: effective ?? undefined },
       onDelta,
     );
 
@@ -715,7 +720,7 @@ export async function consult(
           model: opts.model,
           said: turn.say,
           card,
-          settings: settings ?? undefined,
+          settings: effective ?? undefined,
         });
         if (repaired?.changes) {
           const result = applyEdits(card, repaired.changes);

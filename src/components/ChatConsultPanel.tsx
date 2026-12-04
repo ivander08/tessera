@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { streamChatConsult, type ConsultPhase } from '../lib/api';
+import { apiJson, streamChatConsult, type ConsultPhase } from '../lib/api';
 import { messageOf } from '../lib/hooks';
 import { handleComposerEnter } from '../lib/composer';
 import { Markdown } from './Markdown';
 import { decodeConsultChoice } from '../lib/consultChoice';
 import { ConsultModelPicker, readConsultModel, storeConsultModel } from './ConsultModelPicker';
+import { ConsultReasoningToggle, readConsultReasoning, storeConsultReasoning } from './ConsultReasoning';
+import type { DiagnoseFinding, DiagnoseFix, DiagnoseTurn } from '../lib/diagnoseTypes';
 
 /** One turn of the conversation, as the client holds it. Mirrors `ChatConsultMessage`. */
 export interface ChatConsultMessage {
@@ -31,16 +33,36 @@ export interface ChatConsultTurn {
  * and a failure belongs to the turn that produced it.
  */
 export interface ChatConsultSession {
+  /** Next-line advice, or a diagnostic investigation. */
+  mode: 'advise' | 'diagnose';
   messages: ChatConsultMessage[];
   /** The suggestions from the last reply, if it offered any. */
   question: ChatConsultTurn['question'];
   /** A half-typed question, kept so closing mid-sentence does not lose it. */
   answer: string;
+  /** The latest diagnosis's checkable claims. */
+  findings: DiagnoseFinding[];
+  /** The latest diagnosis's proposed fixes, before the reader applies any. */
+  fixes: DiagnoseFix[];
+  /** What the reader has applied, newest first. */
+  changes: string[];
 }
 
 /** A session with nothing in it, for a fresh chat. */
 export function emptyChatConsultSession(): ChatConsultSession {
-  return { messages: [], question: null, answer: '' };
+  return {
+    mode: 'advise',
+    messages: [],
+    question: null,
+    answer: '',
+    findings: [],
+    fixes: [],
+    changes: [],
+  };
+}
+
+function fixKey(fix: DiagnoseFix): string {
+  return `${fix.kind}:${'id' in fix ? fix.id : fix.label}`;
 }
 
 /**
@@ -62,6 +84,7 @@ export function ChatConsultPanel({
   session,
   onSession,
   onUse,
+  onChanged,
   onClose,
   dragHandlers,
 }: {
@@ -70,6 +93,8 @@ export function ChatConsultPanel({
   onSession: (session: ChatConsultSession) => void;
   /** Puts text in the chat composer. Never sends it. */
   onUse: (text: string) => void;
+  /** Re-reads the chat after an applied fix changed the transcript or memory. */
+  onChanged: () => void;
   onClose: () => void;
   /**
    * Drag handlers for the header, supplied by `ConsultDock`. The header is the grab bar, so
@@ -83,7 +108,7 @@ export function ChatConsultPanel({
     onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => void;
   };
 }) {
-  const { messages, question, answer } = session;
+  const { mode, messages, question, answer, findings, fixes, changes } = session;
   const [pending, setPending] = useState('');
   const [busy, setBusy] = useState(false);
   /**
@@ -98,6 +123,8 @@ export function ChatConsultPanel({
    * side-channel pair", which is today's behaviour and the default the picker labels.
    */
   const [model, setModel] = useState<string | null>(() => readConsultModel('chat'));
+  const [reasoning, setReasoning] = useState(() => readConsultReasoning('chat'));
+  const [applying, setApplying] = useState<string | null>(null);
   // The stream in flight, so the reader can stop it and so closing the dock does not leave
   // it running to completion unseen.
   const abortRef = useRef<AbortController | null>(null);
@@ -147,7 +174,59 @@ export function ChatConsultPanel({
   // as "nothing happened".
   useEffect(() => {
     scrollToBottom();
-  }, [pending, messages.length, failure, busy]);
+  }, [pending, messages.length, failure, busy, findings.length, fixes.length, changes.length]);
+
+
+  /** Switch between next-line advice and a chat diagnosis. Starts a fresh transcript. */
+  function switchMode(next: 'advise' | 'diagnose') {
+    if (next === mode) return;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    setPending('');
+    setFailure(null);
+    setPhase('say');
+    patch({
+      mode: next,
+      messages: [],
+      question: null,
+      answer: '',
+      findings: [],
+      fixes: [],
+      changes: [],
+    });
+  }
+
+  /**
+   * Apply one proposed fix.
+   *
+   * The model proposed it; this is the reader's click. The server re-validates the object
+   * and re-scopes every id to this chat, then returns what actually changed. The fix is
+   * removed from the list so it cannot be applied twice, and the change stays visible in
+   * the dock.
+   */
+  async function applyFix(fix: DiagnoseFix) {
+    const key = fixKey(fix);
+    setApplying(key);
+    setFailure(null);
+    try {
+      const result = await apiJson<{ change: { label: string; after: string } }>(
+        `/api/chats/${encodeURIComponent(chatId)}/diagnose/apply`,
+        { method: 'POST', body: JSON.stringify({ fix }) },
+      );
+      const label = result.change?.label ?? fix.label;
+      const after = result.change?.after ?? 'applied';
+      patch({
+        fixes: sessionRef.current.fixes.filter((entry) => fixKey(entry) !== key),
+        changes: [`${label}: ${after}`, ...sessionRef.current.changes].slice(0, 10),
+      });
+      onChanged();
+    } catch (cause) {
+      setFailure(messageOf(cause));
+    } finally {
+      setApplying(null);
+    }
+  }
 
   async function send(content: string) {
     const text = content.trim();
@@ -156,7 +235,7 @@ export function ChatConsultPanel({
     // The reader's turn is appended BEFORE the request so the transcript shows what was
     // asked while the answer streams, rather than after it.
     const next = [...messages, { role: 'user' as const, content: text }];
-    patch({ messages: next, answer: '', question: null });
+    patch({ messages: next, answer: '', question: null, findings: [], fixes: [] });
     setPending('');
     setFailure(null);
     setPhase('say');
@@ -171,10 +250,12 @@ export function ChatConsultPanel({
     abortRef.current = controller;
 
     try {
-      await streamChatConsult<ChatConsultTurn>(
+      await streamChatConsult<ChatConsultTurn | DiagnoseTurn>(
         chatId,
         {
           messages: next,
+          mode,
+          reasoning,
           // The picker value names its gateway; the worker takes the two separately.
           model: model ? decodeConsultChoice(model).model : undefined,
           provider: model ? decodeConsultChoice(model).provider ?? undefined : undefined,
@@ -194,12 +275,24 @@ export function ChatConsultPanel({
             setFailure(frame.message);
             return;
           }
-          const parsed = frame.turn;
           settled = true;
-          patch({
-            messages: [...next, { role: 'assistant', content: parsed.say }],
-            question: parsed.question ?? null,
-          });
+          if (mode === 'diagnose') {
+            const diagnosis = frame.turn as DiagnoseTurn;
+            patch({
+              messages: [...next, { role: 'assistant', content: diagnosis.say }],
+              question: null,
+              findings: diagnosis.findings,
+              fixes: diagnosis.fixes,
+            });
+          } else {
+            const advice = frame.turn as ChatConsultTurn;
+            patch({
+              messages: [...next, { role: 'assistant', content: advice.say }],
+              question: advice.question ?? null,
+              findings: [],
+              fixes: [],
+            });
+          }
           setPending('');
         },
         { signal: controller.signal },
@@ -221,10 +314,21 @@ export function ChatConsultPanel({
   // Closing the dock mid-answer stops the request rather than letting it finish unseen.
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  const phaseLabel =
+    mode === 'diagnose'
+      ? phase === 'planning'
+        ? 'Planning the investigation…'
+        : phase === 'reading'
+          ? 'Reading memory and transcript…'
+          : 'Writing the diagnosis…'
+      : phase === 'question'
+        ? 'Writing the question…'
+        : 'Writing the advice…';
+
   return (
     <section className="consult-pane">
       <header className="consult-pane-head" {...dragHandlers}>
-        <span className="eyebrow">Ask about this scene</span>
+        <span className="eyebrow">Chat consultant</span>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <ConsultModelPicker
             value={model}
@@ -257,13 +361,79 @@ export function ChatConsultPanel({
         </span>
       </header>
 
+      <div
+        className="consult-modes"
+        role="tablist"
+        aria-label="Consultant mode"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '0 12px 10px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'advise'}
+          className={mode === 'advise' ? 'btn primary' : 'btn quiet'}
+          disabled={busy}
+          onClick={() => switchMode('advise')}
+        >
+          Next move
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'diagnose'}
+          className={mode === 'diagnose' ? 'btn primary' : 'btn quiet'}
+          disabled={busy}
+          onClick={() => switchMode('diagnose')}
+        >
+          Diagnose
+        </button>
+        <span style={{ marginLeft: 'auto' }}>
+          <ConsultReasoningToggle
+            value={reasoning}
+            disabled={busy}
+            onChange={(next) => {
+              setReasoning(next);
+              storeConsultReasoning('chat', next);
+            }}
+          />
+        </span>
+      </div>
+
       <div className="consult-transcript" ref={transcriptRef}>
         {/* Nothing has been asked yet. One line saying what this is for, and no other chrome:
             the composer below is the only thing there is to do. */}
         {messages.length === 0 && !busy && (
-          <p className="form-hint" style={{ margin: 0 }}>
-            Ask what to do next, or how to raise the stakes.
-          </p>
+          <div>
+            <p className="form-hint" style={{ margin: 0 }}>
+              {mode === 'advise'
+                ? 'Ask what to do next, or how to raise the stakes.'
+                : 'Describe what is wrong: repetition, a stale callback, pacing, a setting. The consultant reads the transcript, memories, settings and prompt, then proposes fixes you approve.'}
+            </p>
+            {mode === 'diagnose' && (
+              <div className="consult-options" style={{ marginTop: 10 }}>
+                {[
+                  'Why is she repeating herself?',
+                  'Why does she keep bringing up an old detail?',
+                  'Is the memory hurting the prose?',
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="btn quiet consult-use"
+                    onClick={() => void send(prompt)}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {messages.map((message, index) =>
@@ -277,14 +447,17 @@ export function ChatConsultPanel({
                 <Markdown content={message.content} />
               </div>
               {/* The advice, usable as written. It is a whole reply rather than a line, so it
-                  lands in the composer to be edited down before it is sent. */}
-              <button
-                type="button"
-                className="btn quiet consult-use"
-                onClick={() => onUse(message.content)}
-              >
-                Use this
-              </button>
+                  lands in the composer to be edited down before it is sent. A diagnosis is
+                  not a line to send; its actions are the Apply buttons below. */}
+              {mode === 'advise' && (
+                <button
+                  type="button"
+                  className="btn quiet consult-use"
+                  onClick={() => onUse(message.content)}
+                >
+                  Use this
+                </button>
+              )}
             </div>
           ),
         )}
@@ -305,18 +478,21 @@ export function ChatConsultPanel({
               <i />
               <i />
             </span>
-            Writing the question…
+            {phaseLabel}
           </p>
         )}
 
         {/* Before the first token there is nothing to read, so the wait itself is drawn —
             the same three rising dots the chat uses, so a wait reads the same everywhere. */}
         {busy && pending.length === 0 && (
-          <span className="thinking" aria-label="The consultant is writing">
-            <i />
-            <i />
-            <i />
-          </span>
+          <p className="consult-working" role="status">
+            <span className="thinking" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            {phaseLabel}
+          </p>
         )}
 
         {question && !busy && (
@@ -352,6 +528,74 @@ export function ChatConsultPanel({
           </div>
         )}
 
+        {mode === 'diagnose' && !busy && findings.length > 0 && (
+          <div className="panel panel-pad">
+            <span className="eyebrow">Findings</span>
+            {findings.map((finding, index) => (
+              <div key={`${index}-${finding.claim}`} style={{ marginTop: 8 }}>
+                <p style={{ margin: 0 }}>{finding.claim}</p>
+                <p className="form-hint" style={{ margin: 0 }}>
+                  {finding.evidence}
+                  {finding.confidence ? ` · ${finding.confidence} confidence` : ''}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {mode === 'diagnose' && !busy && fixes.length > 0 && (
+          <div className="panel panel-pad">
+            <span className="eyebrow">Proposed fixes</span>
+            {fixes.map((fix) => {
+              const key = fixKey(fix);
+              const working = applying === key;
+              return (
+                <div
+                  key={key}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 10,
+                    marginTop: 8,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ margin: 0 }}>{fix.label}</p>
+                    {fix.detail && (
+                      <p className="form-hint" style={{ margin: 0 }}>
+                        {fix.detail}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={applying !== null}
+                    onClick={() => void applyFix(fix)}
+                  >
+                    {working ? 'Applying…' : 'Apply'}
+                  </button>
+                </div>
+              );
+            })}
+            <p className="form-hint" style={{ marginTop: 10, marginBottom: 0 }}>
+              Every fix is a proposal until you press Apply. The change is reported here and
+              the chat reloads.
+            </p>
+          </div>
+        )}
+
+        {mode === 'diagnose' && changes.length > 0 && (
+          <div className="panel panel-pad">
+            <span className="eyebrow">Applied</span>
+            {changes.map((change, index) => (
+              <p key={`${index}-${change}`} className="form-hint" style={{ margin: '6px 0 0' }}>
+                {change}
+              </p>
+            ))}
+          </div>
+        )}
+
         {failure && <div className="note danger">{failure}</div>}
 
         <div ref={bottomRef} />
@@ -372,7 +616,9 @@ export function ChatConsultPanel({
             // sends, because a soft keyboard has no Shift. See `handleComposerEnter`.
             handleComposerEnter(event, () => void send(answer));
           }}
-          placeholder="Ask about this scene…"
+          placeholder={
+            mode === 'diagnose' ? 'Describe what’s wrong…' : 'Ask about this scene…'
+          }
         />
         <button
           type="button"
@@ -387,7 +633,7 @@ export function ChatConsultPanel({
           }}
           disabled={!busy && answer.trim().length === 0}
         >
-          {busy ? 'Stop' : 'Ask'}
+          {busy ? 'Stop' : mode === 'diagnose' ? 'Diagnose' : 'Ask'}
         </button>
       </div>
     </section>

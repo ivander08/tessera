@@ -3,6 +3,7 @@ import { complete } from '../cheap';
 import { estimateTokens } from '../../../src/lib/tokenEstimate';
 import { visiblePathCte } from '../branch';
 import { clockRange, datedLine, type DatedMessage } from './dates';
+import { loadRules } from './rules';
 
 export interface Summary {
   id: string;
@@ -33,6 +34,8 @@ const SYSTEM = [
   '- Preserve concrete specifics: names, places, objects, numbers, dates, and any change in',
   '  a character\'s circumstances, knowledge, or emotional state.',
   '- Note unresolved threads and open questions; they matter more later than mood.',
+  '- A reader boundary is resolved, not an unresolved thread. If a behaviour was retired,',
+  '  say it is retired; never present it as a current habit or a running joke.',
   '- Write in the third person, past tense, as prose. No bullet lists, no headings,',
   '  no preamble, no closing remarks.',
   '- NEVER quote dialogue. Do not reproduce a line of speech, and do not write a',
@@ -109,9 +112,13 @@ export async function summarize(
   // The CHAT's settings, not the default preset's: this work belongs to one conversation,
   // and a preset attached to that chat names the model the reader chose for it.
   const settings = await settingsForChat(env, chatId);
+  const rules = await loadRules(env, chatId).catch(() => []);
+  const boundaries = rules.length > 0
+    ? `Reader boundaries (these override the story; never present a retired behaviour as current):\n${rules.map((rule) => `- ${rule.text}`).join('\n')}\n\n`
+    : '';
   const first = await complete(env, {
     system: SYSTEM,
-    user: transcript,
+    user: `${boundaries}${transcript}`,
     maxTokens: 1400,
     settings,
   });
@@ -124,7 +131,7 @@ export async function summarize(
     const retry = await complete(env, {
       system: SYSTEM,
       user: [
-        transcript,
+        `${boundaries}${transcript}`,
         '',
         'Your previous attempt quoted the scene instead of summarising it. Rewrite it as',
         'third-person past-tense prose with no dialogue and no quoted lines.',
