@@ -1,4 +1,5 @@
 import { parseSse } from './sse';
+import type { ReasoningEffort } from './reasoning';
 
 const TOKEN_KEY = 'tessera.token';
 
@@ -107,6 +108,7 @@ export type ConsultPhase = 'say' | 'question' | 'card' | 'planning' | 'reading';
  */
 export type ConsultFrame<T = unknown> =
   | { type: 'delta'; text: string }
+  | { type: 'reasoning'; text: string }
   /** Which part of the reply is being written. Progress, not content. */
   | { type: 'phase'; phase: ConsultPhase }
   | { type: 'turn'; turn: T }
@@ -126,8 +128,8 @@ export async function streamConsult(
     model?: string;
     /** The gateway that model belongs to. The id alone is ambiguous across providers. */
     provider?: string;
-    /** Ask the provider for its reasoning channel on this consult. */
-    reasoning?: boolean;
+    /** The reasoning effort for this consult. */
+    reasoning?: ReasoningEffort;
   },
   onFrame: (frame: ConsultFrame) => void,
   options: { signal?: AbortSignal } = {},
@@ -168,8 +170,8 @@ export async function streamChatConsult<T>(
     provider?: string;
     /** The dock's mode: next-line advice, or a chat diagnosis. */
     mode?: 'advise' | 'diagnose';
-    /** Ask the provider for its reasoning channel on this consult. */
-    reasoning?: boolean;
+    /** The reasoning effort for this consult. */
+    reasoning?: ReasoningEffort;
   },
   onFrame: (frame: ConsultFrame<T>) => void,
   options: { signal?: AbortSignal } = {},

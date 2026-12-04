@@ -1,67 +1,86 @@
 import { useId } from 'react';
+import {
+  REASONING_EFFORTS,
+  parseReasoningEffort,
+  type ReasoningEffort,
+} from '../lib/reasoning';
 
 /**
- * The consultant's reasoning switch.
+ * The consultant's reasoning control.
  *
- * The narrator runs with reasoning off because the reader watches the prose, not a trace.
- * A consultant is different: it is asked to diagnose a long chat, and the model's own
- * thinking is often where the cause is found. This is a per-surface choice, not a preset
- * edit, and it defaults on so a fresh install gets the better answer.
+ * `auto` sends no parameter; `off` suppresses thinking; low/medium/high use the gateway's
+ * effort ladder where it has one. The narrator and background jobs stay off; this is a
+ * per-consult choice, defaulting to whatever the model would do on its own.
  */
-export function readConsultReasoning(surface: 'chat' | 'card'): boolean {
+export function readConsultReasoning(surface: 'chat' | 'card'): ReasoningEffort {
   try {
     const value = window.localStorage.getItem(`tessera.consult.reasoning.${surface}`);
-    return value === null ? true : value === '1';
+    // The previous control stored '1'/'0'. Keep those choices rather than silently
+    // resetting everyone to auto.
+    if (value === '1') return 'auto';
+    if (value === '0') return 'off';
+    return parseReasoningEffort(value ?? 'auto');
   } catch {
-    return true;
+    return 'auto';
   }
 }
 
-export function storeConsultReasoning(surface: 'chat' | 'card', value: boolean): void {
+export function storeConsultReasoning(
+  surface: 'chat' | 'card',
+  value: ReasoningEffort,
+): void {
   try {
-    window.localStorage.setItem(
-      `tessera.consult.reasoning.${surface}`,
-      value ? '1' : '0',
-    );
+    window.localStorage.setItem(`tessera.consult.reasoning.${surface}`, value);
   } catch {
     // A private-mode browser that refuses storage still gets the in-memory choice.
   }
 }
 
-export function ConsultReasoningToggle({
+export function ConsultReasoningPicker({
   value,
   onChange,
   disabled = false,
 }: {
-  value: boolean;
-  onChange: (value: boolean) => void;
+  value: ReasoningEffort;
+  onChange: (value: ReasoningEffort) => void;
   disabled?: boolean;
 }) {
   const id = useId();
   return (
-    <label
-      htmlFor={id}
-      title="Let the model think before answering. Slower, but better at diagnosing a long chat."
+    <span
       style={{
         display: 'inline-flex',
         alignItems: 'center',
         gap: 5,
         fontSize: 'var(--text-xs)',
         color: 'var(--muted)',
-        cursor: disabled ? 'default' : 'pointer',
-        userSelect: 'none',
         whiteSpace: 'nowrap',
       }}
+      title="How much the model may think before answering. Auto leaves it to the model; Off is fastest."
     >
-      <input
+      <label htmlFor={id} style={{ cursor: disabled ? 'default' : 'pointer' }}>
+        Reasoning
+      </label>
+      <select
         id={id}
-        type="checkbox"
-        checked={value}
+        className="field"
+        value={value}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-        style={{ margin: 0 }}
-      />
-      Reasoning
-    </label>
+        onChange={(event) => onChange(parseReasoningEffort(event.target.value))}
+        style={{
+          width: 'auto',
+          minWidth: 76,
+          padding: '2px 6px',
+          height: 26,
+          fontSize: 'var(--text-xs)',
+        }}
+      >
+        {REASONING_EFFORTS.map((entry) => (
+          <option key={entry.value} value={entry.value}>
+            {entry.label}
+          </option>
+        ))}
+      </select>
+    </span>
   );
 }

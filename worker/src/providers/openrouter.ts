@@ -14,7 +14,14 @@ const REASONING_MODEL = /(^|[/-])(r1|o1|o3|o4|thinking|reasoning|reasoner)/i;
 
 interface OpenRouterFrame {
   error?: { message?: string; code?: number | string };
-  choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>;
+  choices?: Array<{
+    delta?: {
+      content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
+    };
+    finish_reason?: string | null;
+  }>;
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
@@ -67,8 +74,12 @@ export const openrouter: Provider = {
           // to any provider that would drop a parameter in the request, so sending this to
           // a model that does not advertise `reasoning` leaves no eligible provider at all
           // and the turn fails outright.
-          ...(req.disableReasoning && REASONING_MODEL.test(req.model)
-            ? { reasoning: { enabled: false } }
+          ...(REASONING_MODEL.test(req.model)
+            ? req.reasoningEffort === 'off' || (req.reasoningEffort === undefined && req.disableReasoning)
+              ? { reasoning: { enabled: false } }
+              : req.reasoningEffort && req.reasoningEffort !== 'auto'
+                ? { reasoning: { effort: req.reasoningEffort } }
+                : {}
             : {}),
         }),
       },
@@ -91,6 +102,8 @@ export const openrouter: Provider = {
     const out: ParsedFrame = {};
     const delta = frame.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta.length > 0) out.text = delta;
+    const reasoning = frame.choices?.[0]?.delta?.reasoning ?? frame.choices?.[0]?.delta?.reasoning_content;
+    if (typeof reasoning === 'string' && reasoning.length > 0) out.reasoning = reasoning;
 
     // The only place the provider says WHY it stopped. `length` is the difference between
     // a finished reply and one cut off mid-sentence, and it arrives on the terminal frame
@@ -110,7 +123,7 @@ export const openrouter: Provider = {
       };
     }
 
-    return out.text === undefined && out.usage === undefined && out.finishReason === undefined
+    return out.text === undefined && out.reasoning === undefined && out.usage === undefined && out.finishReason === undefined
       ? null
       : out;
   },

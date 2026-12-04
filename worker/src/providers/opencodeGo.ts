@@ -66,7 +66,11 @@ export const opencodeGo: Provider = {
           stream: true,
           max_tokens: req.maxTokens,
           ...req.knobs,
-          ...(req.disableReasoning ? { reasoning_effort: 'none' } : {}),
+          ...(req.reasoningEffort === 'off' || (req.reasoningEffort === undefined && req.disableReasoning)
+            ? { reasoning_effort: 'none' }
+            : req.reasoningEffort && req.reasoningEffort !== 'auto'
+              ? { reasoning_effort: req.reasoningEffort }
+              : {}),
         }),
       },
     };
@@ -85,6 +89,8 @@ export const opencodeGo: Provider = {
     const out: ParsedFrame = {};
     const delta = frame.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta.length > 0) out.text = delta;
+    const reasoning = frame.choices?.[0]?.delta?.reasoning_content;
+    if (typeof reasoning === 'string' && reasoning.length > 0) out.reasoning = reasoning;
 
     const reason = frame.choices?.[0]?.finish_reason;
     if (typeof reason === 'string' && reason.length > 0) out.finishReason = reason;
@@ -101,7 +107,7 @@ export const opencodeGo: Provider = {
       };
     }
 
-    return out.text === undefined && out.usage === undefined && out.finishReason === undefined
+    return out.text === undefined && out.reasoning === undefined && out.usage === undefined && out.finishReason === undefined
       ? null
       : out;
   },

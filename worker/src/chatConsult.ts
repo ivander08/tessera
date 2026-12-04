@@ -16,6 +16,7 @@ import { estimateTokens } from '../../src/lib/tokenEstimate';
 import { asRecord, asString, asStringArray } from '../../src/lib/json';
 import type { RecallHit } from '../../src/lib/memoryTypes';
 import type { WireMessage } from './providers/types';
+import type { ReasoningEffort } from '../../src/lib/reasoning';
 
 /** One turn of the conversation as the client holds it. Mirrors `ConsultMessage`. */
 export interface ChatConsultMessage {
@@ -69,8 +70,10 @@ export async function chatConsult(
     model?: string;
     /** The gateway that model belongs to. See `streamCheap`'s `provider`. */
     provider?: string;
-    /** Ask the provider for its reasoning channel on this consult. */
-    reasoning?: boolean;
+    /** The reasoning effort for this consult. */
+    reasoning?: ReasoningEffort;
+    /** Called with each reasoning fragment, so the dock can show it. */
+    onReasoning?: (text: string) => void;
   },
 ): Promise<ChatConsultTurn> {
   const [settings, context] = await Promise.all([
@@ -78,9 +81,6 @@ export async function chatConsult(
     chatConsultContext(env, opts.chatId),
   ]);
   const { system, blocks } = context;
-  const effective = opts.reasoning
-    ? { ...settings, disableReasoning: false }
-    : settings;
 
   // Every block is its own system message, matching how `assemble` layers the narrator's
   // context: the model reads them as context rather than as something the reader said.
@@ -111,7 +111,17 @@ export async function chatConsult(
       // The chat's own preset decides the model for its consultant: this answers questions
       // about one scene, and a reader who set that chat's preset to a stronger model
       // expects it to be the one answering.
-      { system, messages, maxTokens: 8192, json: true, settings: effective, model: opts.model, provider: opts.provider },
+      {
+        system,
+        messages,
+        maxTokens: 8192,
+        json: true,
+        settings,
+        model: opts.model,
+        provider: opts.provider,
+        reasoningEffort: opts.reasoning,
+        onReasoning: opts.onReasoning,
+      },
       onDelta,
     );
 

@@ -4,7 +4,10 @@ const ENDPOINT = 'https://kenari.id/v1/chat/completions';
 
 interface KenariFrame {
   error?: { message?: string };
-  choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>;
+  choices?: Array<{
+    delta?: { content?: string | null; reasoning_content?: string | null };
+    finish_reason?: string | null;
+  }>;
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
@@ -45,12 +48,15 @@ export const kenari: Provider = {
           stream: true,
           max_tokens: req.maxTokens,
           ...req.knobs,
+          // The effort ladder is gateway-specific; Kenari only has the thinking switch.
+          ...(req.reasoningEffort === 'off' || (req.reasoningEffort === undefined && req.disableReasoning)
+            ? { enable_thinking: false }
+            : {}),
           // Measured against `deepseek-v4-flash`, which reasons by default: this flag
           // produced zero reasoning tokens, while the OpenRouter-style
           // `reasoning: { enabled: false }` — which kenari documents as the unified
           // control — still produced 10,000 characters of it. Measured behaviour beats
           // the documented behaviour, and the backend is a passthrough either way.
-          ...(req.disableReasoning ? { enable_thinking: false } : {}),
         }),
       },
     };
@@ -69,6 +75,8 @@ export const kenari: Provider = {
     const out: ParsedFrame = {};
     const delta = frame.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta.length > 0) out.text = delta;
+    const reasoning = frame.choices?.[0]?.delta?.reasoning_content;
+    if (typeof reasoning === 'string' && reasoning.length > 0) out.reasoning = reasoning;
 
     // The terminal frame repeats finish_reason with an empty delta and adds `usage`. It is
     // the only place the provider says WHY it stopped, and `length` is the difference
@@ -86,7 +94,7 @@ export const kenari: Provider = {
       };
     }
 
-    return out.text === undefined && out.usage === undefined && out.finishReason === undefined
+    return out.text === undefined && out.reasoning === undefined && out.usage === undefined && out.finishReason === undefined
       ? null
       : out;
   },

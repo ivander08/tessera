@@ -6,6 +6,7 @@ import { partialField } from './forge/partial';
 import { chatConsult, type ChatConsultTurn } from './chatConsult';
 import { chatDiagnose } from './chatDiagnose';
 import type { DiagnoseTurn } from '../../src/lib/diagnoseTypes';
+import { parseReasoningEffort } from '../../src/lib/reasoning';
 
 type ChatAdviseTurn = ChatConsultTurn | DiagnoseTurn;
 
@@ -37,7 +38,7 @@ export async function chatAdvise(env: Env, req: Request, chatId: string): Promis
   if (typeof messages === 'string') return badRequest(messages);
 
   const mode = asString(body?.mode).trim() === 'diagnose' ? 'diagnose' : 'advise';
-  const reasoning = body?.reasoning === true;
+  const reasoning = parseReasoningEffort(body?.reasoning);
   const requestedModel = asString(body?.model).trim() || undefined;
   const requestedProvider = asString(body?.provider).trim() || undefined;
 
@@ -65,6 +66,8 @@ export async function chatAdvise(env: Env, req: Request, chatId: string): Promis
             model: requestedModel,
             provider: requestedProvider,
             reasoning,
+            onReasoning: (text) =>
+              send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'reasoning', text }),
             onPhase: (next) =>
               send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'phase', phase: next }),
             onDelta: (text) =>
@@ -78,6 +81,8 @@ export async function chatAdvise(env: Env, req: Request, chatId: string): Promis
           chatId,
           messages,
           reasoning,
+          onReasoning: (text) =>
+            send<ConsultFrame<ChatAdviseTurn>>(controller, { type: 'reasoning', text }),
           // The reader's own choice from the dock's picker; absent means the configured pair.
           model: requestedModel,
           // The dock's picker names the gateway too; model ids are not unique across them.

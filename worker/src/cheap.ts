@@ -5,6 +5,7 @@ import { getProvider } from './providers';
 import type { Provider, WireMessage } from './providers/types';
 import { parseSse } from '../../src/lib/sse';
 import { estimateTokens } from '../../src/lib/tokenEstimate';
+import type { ReasoningEffort } from '../../src/lib/reasoning';
 
 /**
  * The "cheap model" used for side-channel work: memory summarization, world-state
@@ -45,6 +46,8 @@ export async function loadCheapModel(env: Env): Promise<CheapModel | null> {
 
 export interface CompletionResult {
   text: string;
+  /** The provider's reasoning channel, when it sent one. */
+  reasoning?: string;
   promptTokens: number;
   completionTokens: number;
   costUsd: number | null;
@@ -158,6 +161,8 @@ async function prepare(
     model?: string;
     /** See `prepare`: the provider that model belongs to. */
     provider?: string;
+    /** The consult's reasoning effort; background callers leave it unset (off). */
+    reasoningEffort?: ReasoningEffort;
   },
 ): Promise<Prepared> {
   const settings = opts.settings ?? (await loadEffectiveSettings(env, null));
@@ -208,11 +213,11 @@ async function prepare(
       maxTokens: opts.maxTokens ?? 1024,
       knobs: settings.knobs,
       sessionId: 'side-channel',
-      // Every side-channel caller wants the answer, and the flag is also forced onto the
-      // built body below. It is passed here so a provider that spells the flag differently
-      // gets it through its own `buildRequest` rather than through a key the other provider
-      // happens to understand.
-      disableReasoning: true,
+      // Background work wants the answer and no trace; a consult can ask for a level and
+      // gets it through the provider's own spelling. The body below only forces thinking
+      // off when the resolved effort is off.
+      disableReasoning: (opts.reasoningEffort ?? 'off') === 'off',
+      reasoningEffort: opts.reasoningEffort ?? 'off',
     },
     apiKey.key,
   );
@@ -237,15 +242,16 @@ async function prepare(
  */
 function sideChannelBody(
   init: RequestInit,
-  opts: { stream: boolean; json?: boolean },
+  opts: { stream: boolean; json?: boolean; reasoningEffort?: ReasoningEffort },
 ): Record<string, unknown> {
   const body = { ...(JSON.parse(String(init.body)) as Record<string, unknown>) };
   body.stream = opts.stream;
   if (opts.json) body.response_format = { type: 'json_object' };
-  // Forced, not merely requested through `buildRequest`: `enable_thinking` is Kenari's
-  // spelling and this call must not silently start reasoning because a provider chose not
-  // to forward the flag it was handed.
-  body.enable_thinking = false;
+  // Forced off ONLY when reasoning is off. `enable_thinking` is Kenari's spelling; a
+  // consult that asked for reasoning must not be silently overridden here.
+  if (!opts.reasoningEffort || opts.reasoningEffort === 'off') {
+    body.enable_thinking = false;
+  }
   return body;
 }
 
@@ -268,6 +274,8 @@ export async function complete(
     model?: string;
     /** See `prepare`: the provider that model belongs to. */
     provider?: string;
+    /** The consult's reasoning effort; background callers leave it unset (off). */
+    reasoningEffort?: ReasoningEffort;
   },
 ): Promise<CompletionResult> {
   const settings = opts.settings ?? (await loadEffectiveSettings(env, null));
@@ -276,7 +284,11 @@ export async function complete(
 
   for (let attempt = 0; ; attempt += 1) {
     const { provider, model, url, init } = await prepare(env, { ...opts, settings, maxTokens: budget });
-    const body = sideChannelBody(init, { stream: false, json: opts.json });
+    const body = sideChannelBody(init, {
+      stream: false,
+      json: opts.json,
+      reasoningEffort: opts.reasoningEffort,
+    });
 
     const res = await fetch(url, { ...init, body: JSON.stringify(body) });
     if (!res.ok) {
@@ -323,6 +335,10 @@ export async function streamCheap(
     model?: string;
     /** See `prepare`: the provider that model belongs to. */
     provider?: string;
+    /** The consult's reasoning effort; background callers leave it unset (off). */
+    reasoningEffort?: ReasoningEffort;
+    /** Called with each reasoning/thinking fragment, when the provider sends one. */
+    onReasoning?: (text: string) => void;
   },
   onDelta?: (text: string) => void,
 ): Promise<CompletionResult> {
@@ -341,14 +357,18 @@ export async function streamCheap(
 
   for (let attempt = 0; ; attempt += 1) {
     const { provider, model, url, init } = await prepare(env, { ...opts, settings, maxTokens: budget });
-    const body = sideChannelBody(init, { stream: true, json: opts.json });
+    const body = sideChannelBody(init, {
+      stream: true,
+      json: opts.json,
+      reasoningEffort: opts.reasoningEffort,
+    });
 
     const res = await fetch(url, { ...init, body: JSON.stringify(body) });
     if (!res.ok) {
       throw new Error(provider.readError(res.status, await res.text().catch(() => '')));
     }
 
-    const result = await readResponse(provider, res, onDelta ? track : undefined);
+    const result = await readResponse(provider, res, onDelta ? track : undefined, opts.onReasoning);
     /**
      * Climb to the ceiling, one doubling at a time — not one doubling and stop.
      *
@@ -387,14 +407,18 @@ async function readResponse(
   provider: Provider,
   res: Response,
   onDelta?: (text: string) => void,
+  onReasoning?: (text: string) => void,
 ): Promise<CompletionResult> {
   const contentType = res.headers.get('content-type') ?? '';
   if (contentType.includes('text/event-stream') && res.body) {
-    return readStreamed(provider, res.body, onDelta);
+    return readStreamed(provider, res.body, onDelta, onReasoning);
   }
 
   const payload = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+    choices?: Array<{
+      message?: { content?: string; reasoning?: string; reasoning_content?: string };
+      finish_reason?: string;
+    }>;
     usage?: {
       prompt_tokens?: number;
       completion_tokens?: number;
@@ -404,6 +428,10 @@ async function readResponse(
 
   const result: CompletionResult = {
     text: payload.choices?.[0]?.message?.content ?? '',
+    reasoning:
+      payload.choices?.[0]?.message?.reasoning ??
+      payload.choices?.[0]?.message?.reasoning_content ??
+      undefined,
     promptTokens: payload.usage?.prompt_tokens ?? 0,
     completionTokens: payload.usage?.completion_tokens ?? 0,
     costUsd: typeof payload.usage?.cost === 'number' ? payload.usage.cost : null,
@@ -411,6 +439,7 @@ async function readResponse(
   };
 
   onDelta?.(result.text);
+  if (result.reasoning) onReasoning?.(result.reasoning);
   return result;
 }
 
@@ -464,8 +493,10 @@ async function readStreamed(
   provider: Provider,
   body: ReadableStream<Uint8Array>,
   onDelta?: (text: string) => void,
+  onReasoning?: (text: string) => void,
 ): Promise<CompletionResult> {
   let text = '';
+  let reasoning = '';
   let promptTokens = 0;
   let completionTokens = 0;
   let costUsd: number | null = null;
@@ -480,6 +511,10 @@ async function readStreamed(
       text += frame.text;
       onDelta?.(frame.text);
     }
+    if (frame.reasoning) {
+      reasoning += frame.reasoning;
+      onReasoning?.(frame.reasoning);
+    }
     if (frame.finishReason) finishReason = frame.finishReason;
     if (frame.usage) {
       promptTokens = frame.usage.promptTokens;
@@ -488,7 +523,7 @@ async function readStreamed(
     }
   }
 
-  return { text, promptTokens, completionTokens, costUsd, finishReason };
+  return { text, reasoning, promptTokens, completionTokens, costUsd, finishReason };
 }
 
 /**

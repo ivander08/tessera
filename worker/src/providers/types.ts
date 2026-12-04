@@ -1,4 +1,5 @@
 import type { WireMessage } from '../../../src/lib/prompt/types';
+import type { ReasoningEffort } from '../../../src/lib/reasoning';
 
 export interface ChatRequest {
   model: string;
@@ -16,6 +17,12 @@ export interface ChatRequest {
    * because the two providers spell it differently, and because `knobs` holds numbers.
    */
   disableReasoning: boolean;
+  /**
+   * Per-consult effort. The narrator and background jobs leave it unset (off); a consult
+   * sends `auto`, `off`, `low`, `medium` or `high`. Providers that have no ladder honour
+   * `off` and otherwise leave their default alone.
+   */
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface NormalizedUsage {
@@ -29,6 +36,8 @@ export interface NormalizedUsage {
 
 export interface ParsedFrame {
   text?: string;
+  /** A reasoning/thinking delta, kept separate from the answer. */
+  reasoning?: string;
   usage?: NormalizedUsage;
   error?: string;
   /** The provider's stop reason, when it reported one. `'length'` means the cap was hit. */

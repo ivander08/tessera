@@ -21,6 +21,7 @@ import {
   type DiagnoseTurn,
 } from '../../src/lib/diagnoseTypes';
 import type { WireMessage } from './providers/types';
+import type { ReasoningEffort } from '../../src/lib/reasoning';
 import { characterBlock, parseCard, personaBlock } from './chatConsult';
 import { renderRulesBlock } from '../../src/lib/prompt/memoryBlock';
 
@@ -34,8 +35,9 @@ export interface DiagnoseOptions {
   messages: DiagnoseMessage[];
   model?: string;
   provider?: string;
-  reasoning?: boolean;
+  reasoning?: ReasoningEffort;
   onDelta?: (text: string) => void;
+  onReasoning?: (text: string) => void;
   onPhase?: (phase: 'planning' | 'reading' | 'say') => void;
 }
 
@@ -661,9 +663,6 @@ export async function chatDiagnose(
     wire.push({ role: 'user', content: question });
   }
 
-  const settings = opts.reasoning
-    ? { ...context.settings, disableReasoning: false }
-    : context.settings;
   // Eight thousand is the answer budget, not the model's ceiling. The packet is the large
   // input; asking for the full configured output on top of it can exceed the model's context.
   // If the diagnosis genuinely runs out, `streamCheap` escalates toward the configured ceiling.
@@ -680,9 +679,11 @@ export async function chatDiagnose(
       messages: wire,
       maxTokens: budget,
       json: true,
-      settings,
+      settings: context.settings,
       model: opts.model,
       provider: opts.provider,
+      reasoningEffort: opts.reasoning,
+      onReasoning: opts.onReasoning,
     },
     (fragment) => {
       buffer += fragment;

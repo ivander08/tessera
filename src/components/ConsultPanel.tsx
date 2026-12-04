@@ -8,7 +8,8 @@ import { diffText, summarizeDiff, type DiffLine } from '../lib/text/diff';
 import { Markdown } from './Markdown';
 import { decodeConsultChoice } from '../lib/consultChoice';
 import { ConsultModelPicker, readConsultModel, storeConsultModel } from './ConsultModelPicker';
-import { ConsultReasoningToggle, readConsultReasoning, storeConsultReasoning } from './ConsultReasoning';
+import { ConsultReasoningPicker, readConsultReasoning, storeConsultReasoning } from './ConsultReasoning';
+import type { ReasoningEffort } from '../lib/reasoning';
 import { useToast } from './Toast';
 
 /** One turn of the conversation, as the client holds it. Mirrors `ConsultMessage`. */
@@ -215,7 +216,8 @@ export function ConsultPanel({
    * than in the picker keeps the value and the request in one place.
    */
   const [model, setModel] = useState<string | null>(() => readConsultModel('card'));
-  const [reasoning, setReasoning] = useState(() => readConsultReasoning('card'));
+  const [reasoning, setReasoning] = useState<ReasoningEffort>(() => readConsultReasoning('card'));
+  const [thinking, setThinking] = useState('');
   // The stream in flight. The transport has always accepted a signal; nothing passed one, so
   // a consultant answer could not be stopped and ran to completion even after the pane was
   // closed — the reader paid for the rest of a reply they had walked away from.
@@ -272,7 +274,7 @@ export function ConsultPanel({
   // failure the reader has to scroll to find reads as "nothing happened".
   useEffect(() => {
     scrollToBottom();
-  }, [pending, messages.length, turn, answersState, failure, busy]);
+  }, [pending, messages.length, turn, answersState, failure, busy, thinking]);
 
   /**
    * Sends a completed turn to the model.
@@ -288,6 +290,7 @@ export function ConsultPanel({
     patch({ messages: next, answer: '', turn: null, answers: [] });
     setPending('');
     setFailure(null);
+    setThinking('');
     setPhase('say');
     setBusy(true);
 
@@ -319,6 +322,10 @@ export function ConsultPanel({
           }
           if (frame.type === 'phase') {
             setPhase(frame.phase);
+            return;
+          }
+          if (frame.type === 'reasoning') {
+            setThinking((previous) => previous + frame.text);
             return;
           }
           if (frame.type === 'error') {
@@ -446,7 +453,7 @@ export function ConsultPanel({
               storeConsultModel('card', next);
             }}
           />
-          <ConsultReasoningToggle
+          <ConsultReasoningPicker
             value={reasoning}
             disabled={busy}
             onChange={(next) => {
@@ -525,6 +532,24 @@ export function ConsultPanel({
               <Markdown content={message.content} />
             </div>
           ),
+        )}
+
+        {thinking.length > 0 && (
+          <details className="panel panel-pad" style={{ marginTop: 8 }}>
+            <summary
+              style={{
+                cursor: 'pointer',
+                color: 'var(--muted)',
+                fontSize: 'var(--text-xs)',
+                userSelect: 'none',
+              }}
+            >
+              Thinking
+            </summary>
+            <div className="prose" style={{ marginTop: 6 }}>
+              <Markdown content={thinking} />
+            </div>
+          </details>
         )}
 
         {pending.length > 0 && (

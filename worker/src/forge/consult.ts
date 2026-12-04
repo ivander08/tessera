@@ -9,6 +9,7 @@ import { partialField } from './partial';
 import { CARD_CRAFT, MAX_QUESTIONS } from './craft';
 import type { GreetingState, ParsedCard } from '../../../src/lib/cards/types';
 import type { WireMessage } from '../providers/types';
+import type { ReasoningEffort } from '../../../src/lib/reasoning';
 
 /** One turn of the conversation as the client holds it. */
 export interface ConsultMessage {
@@ -460,6 +461,9 @@ async function repairMissingEdits(
     card?: ParsedCard | null;
     /** The generation settings, so `cheapMaxTokens` sizes the repair's output too. */
     settings?: ChatSettings;
+    /** The same reasoning choice as the main turn. */
+    reasoningEffort?: ReasoningEffort;
+    onReasoning?: (text: string) => void;
   },
 ): Promise<{ changes?: CardEdit[]; card?: ParsedCard } | null> {
   const history = [
@@ -515,6 +519,8 @@ async function repairMissingEdits(
       model: opts.model,
       provider: opts.provider,
       settings: opts.settings,
+      reasoningEffort: opts.reasoningEffort,
+      onReasoning: opts.onReasoning,
     });
 
     const turn = parseConsultTurn(text, opts.card ?? null);
@@ -588,8 +594,10 @@ export async function consult(
     model?: string;
     /** The gateway that model belongs to. See `streamCheap`'s `provider`. */
     provider?: string;
-    /** Ask the provider for its reasoning channel on this consult. */
-    reasoning?: boolean;
+    /** The reasoning effort for this consult. */
+    reasoning?: ReasoningEffort;
+    /** Called with each reasoning fragment, so the pane can show it. */
+    onReasoning?: (text: string) => void;
     /**
      * Called when the silent repair starts.
      *
@@ -607,9 +615,6 @@ export async function consult(
   // the preset is what says how many. Without it every consult call falls back to the
   // transport's 4096 floor, which is what produced "ran out of output budget".
   const settings = await loadEffectiveSettings(env, null).catch(() => null);
-  const effective = settings && opts.reasoning
-    ? { ...settings, disableReasoning: false }
-    : settings;
 
   const messages: WireMessage[] = [];
   // The card goes in as a system message rather than in the first user turn: it is context
@@ -648,7 +653,17 @@ export async function consult(
       // plus a long question turn was then cut off mid-JSON, which surfaces as "ran out of
       // output budget" and loses a perfectly good answer. The ceiling is the configured one
       // (`cheapMaxTokens`), and this is the request's own request within it.
-      { system, messages, maxTokens: 8192, json: true, model: opts.model, provider: opts.provider, settings: effective ?? undefined },
+      {
+        system,
+        messages,
+        maxTokens: 8192,
+        json: true,
+        model: opts.model,
+        provider: opts.provider,
+        settings: settings ?? undefined,
+        reasoningEffort: opts.reasoning,
+        onReasoning: opts.onReasoning,
+      },
       onDelta,
     );
 
@@ -720,7 +735,9 @@ export async function consult(
           model: opts.model,
           said: turn.say,
           card,
-          settings: effective ?? undefined,
+          settings: settings ?? undefined,
+          reasoningEffort: opts.reasoning,
+          onReasoning: opts.onReasoning,
         });
         if (repaired?.changes) {
           const result = applyEdits(card, repaired.changes);

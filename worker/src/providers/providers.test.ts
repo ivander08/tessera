@@ -265,6 +265,31 @@ describe('opencode-go adapter', () => {
     expect(body.reasoning_effort).toBe('none');
   });
 
+  test('sends the chosen reasoning effort, and omits auto', () => {
+    const bodyFor = (reasoningEffort: 'auto' | 'off' | 'low' | 'medium' | 'high') => {
+      const { init } = opencodeGo.buildRequest(
+        {
+          model: 'glm-5.3-flash',
+          messages: [{ role: 'user', content: 'hi' }],
+          stream: true,
+          maxTokens: 100,
+          knobs: {},
+          sessionId: 's',
+          disableReasoning: false,
+          reasoningEffort,
+        },
+        'k',
+      );
+      return JSON.parse(String(init.body)) as Record<string, unknown>;
+    };
+
+    expect(bodyFor('low').reasoning_effort).toBe('low');
+    expect(bodyFor('medium').reasoning_effort).toBe('medium');
+    expect(bodyFor('high').reasoning_effort).toBe('high');
+    expect(bodyFor('off').reasoning_effort).toBe('none');
+    expect(bodyFor('auto')).not.toHaveProperty('reasoning_effort');
+  });
+
   test('leaves reasoning alone when the caller did not ask to disable it', () => {
     const { init } = opencodeGo.buildRequest(
       {
@@ -281,18 +306,18 @@ describe('opencode-go adapter', () => {
     expect(JSON.parse(String(init.body))).not.toHaveProperty('reasoning_effort');
   });
 
-  test('reads content and ignores the reasoning channel', () => {
+  test('reads content and keeps the reasoning channel separate', () => {
     expect(
       opencodeGo.parseFrame(JSON.stringify({ choices: [{ delta: { content: 'Hello' } }] })),
     ).toEqual({ text: 'Hello' });
 
-    // A reasoning frame carries text the narrator has no UI for; treating it as the answer
-    // would show the model's scratch work as the reply.
+    // The consult's thinking tab is fed by this field, never by `text`. Treating it as
+    // the answer would show the model's scratch work as the reply.
     expect(
       opencodeGo.parseFrame(
         JSON.stringify({ choices: [{ delta: { reasoning_content: 'thinking...' } }] }),
       ),
-    ).toBeNull();
+    ).toEqual({ reasoning: 'thinking...' });
 
     const terminal = opencodeGo.parseFrame(
       JSON.stringify({

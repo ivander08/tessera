@@ -4,6 +4,7 @@ import { heartbeat, send } from '../prompt';
 import { consult, type ConsultMessage, type ConsultMode, type ConsultTurn } from './consult';
 import { partialField } from './partial';
 import type { GreetingState, ParsedCard } from '../../../src/lib/cards/types';
+import { parseReasoningEffort } from '../../../src/lib/reasoning';
 
 /**
  * The consult stream's own protocol, separate from the chat stream's `Frame` union in
@@ -23,6 +24,7 @@ export type ConsultPhase = 'say' | 'question' | 'card' | 'planning' | 'reading';
 
 export type ConsultFrame<T = ConsultTurn> =
   | { type: 'delta'; text: string }
+  | { type: 'reasoning'; text: string }
   | { type: 'phase'; phase: ConsultPhase }
   | { type: 'turn'; turn: T }
   | { type: 'error'; message: string; code: string };
@@ -192,7 +194,8 @@ export async function forgeConsult(env: Env, req: Request): Promise<Response> {
           // The picker names the gateway as well as the model: it lists every provider the
           // install has a key for, and two of them can carry the same model id.
           provider: asString(body?.provider).trim() || undefined,
-          reasoning: body?.reasoning === true,
+          reasoning: parseReasoningEffort(body?.reasoning),
+          onReasoning: (text) => send<ConsultFrame>(controller, { type: 'reasoning', text }),
           // The repair is a full second call that streams nothing; without this the pane sits
           // on finished prose for up to two minutes and reads as hung.
           onRepair: () => {

@@ -230,6 +230,54 @@ describe('streamCheap', () => {
     expect(sent[0].enable_thinking).toBe(false);
   });
 
+  test('lets a consult reason and surfaces the trace separately', async () => {
+    const env = await configuredEnv();
+    const encoder = new TextEncoder();
+    const frames = [
+      { choices: [{ delta: { reasoning_content: 'first I check the memory. ' } }] },
+      { choices: [{ delta: { reasoning_content: 'Then I answer.' } }] },
+      { choices: [{ delta: { content: 'The answer.' } }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    ];
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const frame of frames) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+        }
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const response = new Response(stream, {
+      headers: { 'content-type': 'text/event-stream' },
+    });
+
+    const thinking: string[] = [];
+    const answers: string[] = [];
+    const sent = await withFetch(
+      () => response,
+      async (bodies) => {
+        const result = await streamCheap(
+          env,
+          {
+            messages: [{ role: 'user', content: 'why?' }],
+            reasoningEffort: 'auto',
+            onReasoning: (text) => thinking.push(text),
+          },
+          (text) => answers.push(text),
+        );
+        expect(result.text).toBe('The answer.');
+        expect(result.reasoning).toBe('first I check the memory. Then I answer.');
+        return bodies;
+      },
+    );
+
+    expect(thinking.join('')).toBe('first I check the memory. Then I answer.');
+    expect(answers.join('')).toBe('The answer.');
+    // `auto` must not be silently forced back off by `sideChannelBody`.
+    expect(sent[0]).not.toHaveProperty('enable_thinking');
+  });
+
   test('reports each fragment as it arrives, and the whole text at the end', async () => {
     const env = await configuredEnv();
     const seen: string[] = [];

@@ -5,7 +5,8 @@ import { handleComposerEnter } from '../lib/composer';
 import { Markdown } from './Markdown';
 import { decodeConsultChoice } from '../lib/consultChoice';
 import { ConsultModelPicker, readConsultModel, storeConsultModel } from './ConsultModelPicker';
-import { ConsultReasoningToggle, readConsultReasoning, storeConsultReasoning } from './ConsultReasoning';
+import { ConsultReasoningPicker, readConsultReasoning, storeConsultReasoning } from './ConsultReasoning';
+import type { ReasoningEffort } from '../lib/reasoning';
 import type { DiagnoseFinding, DiagnoseFix, DiagnoseTurn } from '../lib/diagnoseTypes';
 
 /** One turn of the conversation, as the client holds it. Mirrors `ChatConsultMessage`. */
@@ -123,7 +124,8 @@ export function ChatConsultPanel({
    * side-channel pair", which is today's behaviour and the default the picker labels.
    */
   const [model, setModel] = useState<string | null>(() => readConsultModel('chat'));
-  const [reasoning, setReasoning] = useState(() => readConsultReasoning('chat'));
+  const [reasoning, setReasoning] = useState<ReasoningEffort>(() => readConsultReasoning('chat'));
+  const [thinking, setThinking] = useState('');
   const [applying, setApplying] = useState<string | null>(null);
   // The stream in flight, so the reader can stop it and so closing the dock does not leave
   // it running to completion unseen.
@@ -174,7 +176,7 @@ export function ChatConsultPanel({
   // as "nothing happened".
   useEffect(() => {
     scrollToBottom();
-  }, [pending, messages.length, failure, busy, findings.length, fixes.length, changes.length]);
+  }, [pending, messages.length, failure, busy, findings.length, fixes.length, changes.length, thinking]);
 
 
   /** Switch between next-line advice and a chat diagnosis. Starts a fresh transcript. */
@@ -185,6 +187,7 @@ export function ChatConsultPanel({
     setBusy(false);
     setPending('');
     setFailure(null);
+    setThinking('');
     setPhase('say');
     patch({
       mode: next,
@@ -238,6 +241,7 @@ export function ChatConsultPanel({
     patch({ messages: next, answer: '', question: null, findings: [], fixes: [] });
     setPending('');
     setFailure(null);
+    setThinking('');
     setPhase('say');
     setBusy(true);
 
@@ -268,6 +272,10 @@ export function ChatConsultPanel({
           }
           if (frame.type === 'phase') {
             setPhase(frame.phase);
+            return;
+          }
+          if (frame.type === 'reasoning') {
+            setThinking((previous) => previous + frame.text);
             return;
           }
           if (frame.type === 'error') {
@@ -328,7 +336,7 @@ export function ChatConsultPanel({
   return (
     <section className="consult-pane">
       <header className="consult-pane-head" {...dragHandlers}>
-        <span className="eyebrow">Chat consultant</span>
+        <span className="eyebrow">Consultant</span>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <ConsultModelPicker
             value={model}
@@ -394,7 +402,7 @@ export function ChatConsultPanel({
           Diagnose
         </button>
         <span style={{ marginLeft: 'auto' }}>
-          <ConsultReasoningToggle
+          <ConsultReasoningPicker
             value={reasoning}
             disabled={busy}
             onChange={(next) => {
@@ -460,6 +468,24 @@ export function ChatConsultPanel({
               )}
             </div>
           ),
+        )}
+
+        {thinking.length > 0 && (
+          <details className="panel panel-pad" style={{ marginTop: 8 }}>
+            <summary
+              style={{
+                cursor: 'pointer',
+                color: 'var(--muted)',
+                fontSize: 'var(--text-xs)',
+                userSelect: 'none',
+              }}
+            >
+              Thinking
+            </summary>
+            <div className="prose" style={{ marginTop: 6 }}>
+              <Markdown content={thinking} />
+            </div>
+          </details>
         )}
 
         {pending.length > 0 && (
