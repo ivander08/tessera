@@ -664,10 +664,12 @@ export async function chatDiagnose(
   const settings = opts.reasoning
     ? { ...context.settings, disableReasoning: false }
     : context.settings;
-  const budget =
-    context.settings.cheapMaxTokens > 0
-      ? Math.min(context.settings.cheapMaxTokens, 32000)
-      : 16000;
+  // Eight thousand is the answer budget, not the model's ceiling. The packet is the large
+  // input; asking for the full configured output on top of it can exceed the model's context.
+  // If the diagnosis genuinely runs out, `streamCheap` escalates toward the configured ceiling.
+  const budget = context.settings.cheapMaxTokens > 0
+    ? Math.min(context.settings.cheapMaxTokens, 8192)
+    : 8192;
 
   let buffer = '';
   let emitted = '';
