@@ -388,6 +388,25 @@ export async function maybeGuardProse(
   // the one that moves the row out of `queued` gets to spend a model call.
   if (!(await claimProse(env, messageId, ['queued']))) return;
 
+  // A regenerate between the turn and this job swaps the row off the visible path. A
+  // correction of a hidden swipe is a version nobody will read and a status nobody
+  // polls for — forget it instead of spending the call. (`repairReply` re-checks the
+  // content before writing, but only after the model call; this check is before it.)
+  const live = await env.DB.prepare(
+    'SELECT active, deleted, content FROM messages WHERE id = ? AND chat_id = ?',
+  )
+    .bind(messageId, chatId)
+    .first<{ active: number; deleted: number; content: string }>();
+  if (
+    !live ||
+    live.deleted !== 0 ||
+    live.active !== 1 ||
+    live.content.trim() !== inspected.target.content.trim()
+  ) {
+    await clearProseStatus(env, messageId);
+    return;
+  }
+
   // A length-only repair removes paragraph breaks and changes no word. Showing it
   // immediately is the point: the reader set a paragraph count and the reply broke it.
   // Any prose rewrite stays inactive so the original can be compared.

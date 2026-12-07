@@ -92,6 +92,10 @@ export interface TurnProps {
   onRetryProse?: () => void;
   /** True while this row's repair is in flight, including a retry. */
   fixingProse?: boolean;
+  /** The repair poll gave up waiting; a pending row offers "check again" instead. */
+  proseTimedOut?: boolean;
+  /** Re-checks a stalled repair: reloads the transcript and resumes polling. */
+  onCheckProse?: () => void;
   busy?: boolean;
   editing?: boolean;
   onEditStart?: () => void;
@@ -118,6 +122,8 @@ export function Turn({
   onContinue,
   onRetryProse,
   fixingProse = false,
+  proseTimedOut = false,
+  onCheckProse,
   editing = false,
   onEditStart,
   onEditCancel,
@@ -241,6 +247,8 @@ export function Turn({
                   <ProseNote
                     prose={message.prose}
                     fixing={fixingProse}
+                    timedOut={proseTimedOut}
+                    onCheck={onCheckProse}
                     onRetry={onRetryProse}
                   />
                 )}
@@ -269,6 +277,8 @@ export function Turn({
             <ProseNote
               prose={message.prose}
               fixing={fixingProse}
+              timedOut={proseTimedOut}
+              onCheck={onCheckProse}
               onRetry={onRetryProse}
             />
             {/* Double-click edits on a pointer device. There is deliberately no single-tap
@@ -311,10 +321,14 @@ export function Turn({
 function ProseNote({
   prose,
   fixing,
+  timedOut,
+  onCheck,
   onRetry,
 }: {
   prose?: MessageProse;
   fixing: boolean;
+  timedOut: boolean;
+  onCheck?: () => void;
   onRetry?: () => void;
 }) {
   if (!prose) return null;
@@ -322,6 +336,20 @@ function ProseNote({
   const issues = prose.count === 1 ? '1 issue' : `${prose.count} issues`;
 
   if (fixing || prose.status === 'queued' || prose.status === 'repairing') {
+    // The poll loop gave up but the row is still pending — a slow provider, or a dead
+    // worker the server has not swept yet. A spinner with no recourse is what stranded
+    // readers before; "check again" reloads and resumes polling, and the Fix button in
+    // the row's tools can steal the claim outright past the stale window.
+    if (!fixing && timedOut && onCheck) {
+      return (
+        <p className="turn-prose" role="status">
+          Still fixing…{' '}
+          <button type="button" className="app-link" onClick={onCheck}>
+            Check again
+          </button>
+        </p>
+      );
+    }
     const label = prose.count > 0 ? 'Fixing prose' : 'Rewriting prose';
     return (
       <p className="turn-prose" role="status">

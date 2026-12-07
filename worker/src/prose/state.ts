@@ -10,7 +10,9 @@ import type { GuardViolation } from '../../../src/lib/prose/guard';
  * The claim is the guard's only concurrency control. Auto runs behind `waitUntil` while
  * the reader may be pressing Fix on the same row; both go through `claimProse`, and only
  * one wins. A `repairing` row whose worker was evicted is claimable again after
- * `STALE_AFTER_MS`, which is what stops a dead isolate from leaving a permanent spinner.
+ * `STALE_AFTER_MS`. Rows past `SWEEP_AFTER_MS` are failed outright by `failStaleProse`,
+ * which the status route runs on every poll — that is what stops a dead worker from
+ * leaving a permanent spinner, not the claim window alone.
  */
 
 export type ProseStatus = 'clean' | 'issues' | 'queued' | 'repairing' | 'done' | 'failed';
@@ -23,6 +25,17 @@ export interface ProseState {
 
 /** How long a `repairing` claim is trusted before another caller may take it. */
 export const STALE_AFTER_MS = 120_000;
+
+/**
+ * How long a `queued`/`repairing` row may sit before it is declared dead.
+ *
+ * Ten minutes is an order of magnitude past a real repair (one cheap-model call, seconds
+ * on a live provider), so the sweep only ever catches rows whose worker is gone. Past
+ * this point the row becomes `failed` with a retryable reason instead of spinning
+ * forever — and, until the sweep, `pendingProse` below keeps hidden rows from gating
+ * the poll at all.
+ */
+export const SWEEP_AFTER_MS = 600_000;
 
 export async function setProseStatus(
   env: Env,
@@ -117,9 +130,14 @@ export async function pendingProse(
   env: Env,
   chatId: string,
 ): Promise<Array<{ messageId: string; status: ProseStatus }>> {
+  // Visible rows only. A regenerate can strand `queued` on the swipe it replaced, and
+  // that hidden row must not hold the whole chat's poll open: measured on a live chat,
+  // one orphaned inactive row kept every later repair spinning past the client's poll
+  // cap, and only a manual reload showed the finished versions.
   const { results } = await env.DB.prepare(
     `SELECT id, prose_status FROM messages
       WHERE chat_id = ? AND prose_status IN ('queued', 'repairing')
+        AND active = 1 AND deleted = 0
       ORDER BY seq`,
   )
     .bind(chatId)
@@ -127,6 +145,32 @@ export async function pendingProse(
   return results.map((row) => ({ messageId: row.id, status: row.prose_status }));
 }
 
+/**
+ * Fails `queued`/`repairing` rows whose worker is gone. Returns how many were failed.
+ *
+ * The status route runs this ahead of `pendingProse`, so the poll itself is the liveness
+ * detector: a row nobody can still be repairing becomes `failed` with a reason the
+ * reader can act on (Retry), instead of a spinner no reload can clear. Inactive rows
+ * are swept too — they are invisible, but leaving them `queued` forever would lie to
+ * the next reader of the database.
+ */
+export async function failStaleProse(
+  env: Env,
+  chatId: string,
+  now: number = Date.now(),
+): Promise<number> {
+  const result = await env.DB.prepare(
+    `UPDATE messages
+        SET prose_status = 'failed',
+            prose_error = 'the repair worker went away before it finished',
+            prose_updated_at = ?1
+      WHERE chat_id = ?2 AND prose_status IN ('queued', 'repairing')
+        AND (prose_updated_at IS NULL OR prose_updated_at < ?3)`,
+  )
+    .bind(now, chatId, now - SWEEP_AFTER_MS)
+    .run();
+  return result.meta.changes ?? 0;
+}
 /**
  * The guard's state for a window of rows, keyed by id.
  *

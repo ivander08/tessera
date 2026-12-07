@@ -3,6 +3,7 @@ import { inspectReply, repairReply } from '../prose/repair';
 import {
   claimProse,
   clearProseStatus,
+  failStaleProse,
   pendingProse,
   readProseStatus,
   setProseStatus,
@@ -80,9 +81,15 @@ export async function proseFixRoute(req: Request, env: Env): Promise<Response> {
  * question the poll answers: is there anything left to wait for? An empty list means the
  * client reloads once and stops. The per-row status the chips render comes from the
  * transcript, so a settled row never has to be merged in here.
+ *
+ * The sweep runs first, so a poll that arrives after a worker died heals the row it
+ * finds: `failed` with a retryable reason, which the next transcript shows with a Retry
+ * button. Without this the client polls to its cap and gives up on a spinner that no
+ * reload can clear.
  */
 export async function proseStatusRoute(env: Env, url: URL): Promise<Response> {
   const chatId = url.searchParams.get('chatId');
   if (!chatId) return badRequest('chatId required');
+  await failStaleProse(env, chatId);
   return json({ pending: await pendingProse(env, chatId) });
 }

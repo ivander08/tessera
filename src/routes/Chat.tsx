@@ -150,6 +150,8 @@ const TurnRow = memo(function TurnRow({
   onDeleteTurn,
   phase,
   fixing,
+  proseTimedOut,
+  onCheckProse,
 }: {
   message: TurnView;
   /** The server's pre-first-token status, shown while this row is the thinking row. */
@@ -173,6 +175,10 @@ const TurnRow = memo(function TurnRow({
   onRegenerate: (messageId: string) => void;
   onFixProse?: (messageId: string) => void;
   fixing: boolean;
+  /** The repair poll gave up; pending rows offer "check again" instead of a spinner. */
+  proseTimedOut: boolean;
+  /** Re-checks a stalled repair: reloads the transcript and resumes polling. */
+  onCheckProse: () => void;
   onEditStart: (messageId: string) => void;
   onEditCancel: () => void;
   onEditSave: (messageId: string, content: string) => void;
@@ -233,6 +239,8 @@ const TurnRow = memo(function TurnRow({
       busy={busy}
       onRetryProse={!isUser && onFixProse ? () => onFixProse(message.id) : undefined}
       fixingProse={fixing}
+      proseTimedOut={proseTimedOut}
+      onCheckProse={onCheckProse}
       onEditStart={() => onEditStart(message.id)}
       onEditCancel={onEditCancel}
       onEditSave={(content) => onEditSave(message.id, content)}
@@ -497,14 +505,30 @@ export default function Chat() {
   // queued or repairing, poll the tiny status endpoint; on the first empty answer reload
   // once so the chips and the repaired swipe arrive together.
   //
-  // The caps are the client's half of the stale-claim rule: 1.2s while it is quick, 3s
-  // after 20s, and give up at 90s. The server stops trusting a `repairing` claim at 120s,
-  // so a dead worker leaves a retryable failure rather than a permanent spinner.
-  const waitingOnProse = messages.some(
-    (message) => message.prose?.status === 'queued' || message.prose?.status === 'repairing',
-  );
+  // The loop is keyed on the PENDING SET, not on a boolean: a fresh repair can queue in
+  // the reload that settles the previous one, and a boolean never flips in that handoff
+  // — the old shape stopped polling there and left the new row spinning until a manual
+  // reload. A hidden orphaned row did the same by holding the poll open past the cap.
+  //
+  // The caps: 1.2s while it is quick, 3s after 20s, 10s after 90s, and a final check at
+  // five minutes. Past that the row offers "check again" instead of spinning forever;
+  // the server fails truly dead claims at ten minutes, so that path always converges on
+  // either the finished repair or a Retry.
+  const pendingProseIds = messages
+    .filter(
+      (message) => message.prose?.status === 'queued' || message.prose?.status === 'repairing',
+    )
+    .map((message) => message.id)
+    .join(',');
+  const [prosePollNonce, setProsePollNonce] = useState(0);
+  const [proseTimedOut, setProseTimedOut] = useState(false);
   useEffect(() => {
-    if (!waitingOnProse) return;
+    if (pendingProseIds.length === 0) {
+      setProseTimedOut(false);
+      return;
+    }
+    // A new pending set is a new wait: the old timeout belongs to rows that settled.
+    setProseTimedOut(false);
     let stopped = false;
     let timer: number | undefined;
     const started = Date.now();
@@ -512,7 +536,21 @@ export default function Chat() {
     const poll = async () => {
       if (stopped) return;
       const elapsed = Date.now() - started;
-      if (elapsed > 90_000) return;
+      if (elapsed > 300_000) {
+        // One last look before handing the row back to the reader: the repair usually
+        // landed a while ago and only the reload is missing.
+        try {
+          const result = await apiJson<{ pending: unknown[] }>(
+            `/api/prose/status?chatId=${encodeURIComponent(id)}`,
+          );
+          if (stopped) return;
+          reload();
+          if (result.pending.length > 0) setProseTimedOut(true);
+        } catch {
+          if (!stopped) setProseTimedOut(true);
+        }
+        return;
+      }
       try {
         const result = await apiJson<{ pending: unknown[] }>(
           `/api/prose/status?chatId=${encodeURIComponent(id)}`,
@@ -526,7 +564,10 @@ export default function Chat() {
         // A failed poll is not a failed repair. Keep trying until the cap; the next
         // transcript fetch is the source of truth either way.
       }
-      timer = window.setTimeout(() => void poll(), elapsed > 20_000 ? 3000 : 1200);
+      timer = window.setTimeout(
+        () => void poll(),
+        elapsed > 90_000 ? 10_000 : elapsed > 20_000 ? 3000 : 1200,
+      );
     };
 
     timer = window.setTimeout(() => void poll(), 1200);
@@ -534,8 +575,7 @@ export default function Chat() {
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [waitingOnProse, id, reload]);
-
+  }, [pendingProseIds, prosePollNonce, id, reload]);
   // Turns fetched from before the first window, oldest-first. The server serves the
   // transcript from the END of the visible path, so these are pages the reader explicitly
   // asked for and they are prepended in front of the newest window.
@@ -1308,6 +1348,19 @@ export default function Chat() {
   );
 
   /**
+   * "Check again" under a stalled repair.
+   *
+   * The poll loop gave up at its cap but the row is still pending — usually a slow
+   * provider, rarely a dead worker (the server fails those at ten minutes). Bumping the
+   * nonce restarts the loop even though the pending set did not change, and the reload
+   * fetches whatever settled while nobody was watching.
+   */
+  const onCheckProse = useCallback(() => {
+    setProsePollNonce((nonce) => nonce + 1);
+    reload();
+  }, [reload]);
+
+  /**
    * Removes one version of a turn.
    *
    * `holdId` is where to leave the view when the server names no successor — the position
@@ -1555,6 +1608,8 @@ export default function Chat() {
             onRegenerate={onRegenerate}
             onFixProse={data.chat.proseGuard === 'off' ? undefined : fixProse}
             fixing={fixingId === message.id}
+            proseTimedOut={proseTimedOut}
+            onCheckProse={onCheckProse}
             onEditStart={onEditStart}
             onEditCancel={onEditCancel}
             onEditSave={onEditSave}

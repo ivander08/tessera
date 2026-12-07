@@ -4,7 +4,8 @@ import { describe, expect, test } from 'bun:test';
 import { exec, makeTestEnv, one } from '../test/harness';
 import { encryptKey } from '../../../src/lib/crypto';
 import { inspectReply, maybeGuardProse, repairReply } from './repair';
-import { claimProse, pendingProse, setProseStatus } from './state';
+import { claimProse, failStaleProse, pendingProse, setProseStatus, SWEEP_AFTER_MS } from './state';
+import { proseStatusRoute } from '../api/prose';
 import { listMessages } from '../api/chat';
 import { DEFAULT_CRAFT, DEFAULT_SCENE_SETUP, type Craft } from '../../../src/lib/scene/setup';
 
@@ -309,6 +310,99 @@ describe('inspectReply and the status lock', () => {
       messages: Array<{ id: string; prose?: { status: string; count: number } }>;
     };
     expect(after.messages[0].prose).toEqual({ status: 'issues', count: 1 });
+  });
+});
+
+describe('stale repairs and the status poll', () => {
+  test('pendingProse ignores rows that left the visible path', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    const visible = seedMessage(db, chatId, 'v1', 'She sets the mug down. "You asked."');
+    const hidden = seedMessage(db, chatId, 'v2', 'She sets the mug down. "You asked."');
+    const removed = seedMessage(db, chatId, 'v3', 'She sets the mug down. "You asked."');
+    await setProseStatus(env, visible, 'repairing', []);
+    await setProseStatus(env, hidden, 'queued', []);
+    await setProseStatus(env, removed, 'queued', []);
+    exec(db, 'UPDATE messages SET active = 0 WHERE id = ?', hidden);
+    exec(db, 'UPDATE messages SET deleted = 1 WHERE id = ?', removed);
+
+    // A hidden orphan used to hold the whole chat's poll open past the client's cap,
+    // so every later repair spun until a manual reload showed the finished versions.
+    expect(await pendingProse(env, chatId)).toEqual([
+      { messageId: visible, status: 'repairing' },
+    ]);
+  });
+
+  test('failStaleProse fails only rows past the sweep window', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    const stale = seedMessage(db, chatId, 's1', 'She sets the mug down. "You asked."');
+    const fresh = seedMessage(db, chatId, 's2', 'She sets the mug down. "You asked."');
+    const settled = seedMessage(db, chatId, 's3', 'She sets the mug down. "You asked."');
+    await setProseStatus(env, stale, 'queued', []);
+    await setProseStatus(env, fresh, 'repairing', []);
+    await setProseStatus(env, settled, 'done', []);
+    exec(
+      db,
+      'UPDATE messages SET prose_updated_at = ? WHERE id = ?',
+      Date.now() - SWEEP_AFTER_MS - 1000,
+      stale,
+    );
+
+    expect(await failStaleProse(env, chatId)).toBe(1);
+    expect(statusOf(db, stale)).toBe('failed');
+    expect(statusOf(db, fresh)).toBe('repairing');
+    expect(statusOf(db, settled)).toBe('done');
+    const row = one<{ prose_error: string | null }>(
+      db,
+      'SELECT prose_error FROM messages WHERE id = ?',
+      stale,
+    );
+    expect(row?.prose_error).toContain('went away');
+  });
+
+  test('the status poll sweeps a dead worker before answering', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    const messageId = seedMessage(db, chatId, 's4', 'She sets the mug down. "You asked."');
+    await setProseStatus(env, messageId, 'queued', []);
+    exec(
+      db,
+      'UPDATE messages SET prose_updated_at = ? WHERE id = ?',
+      Date.now() - SWEEP_AFTER_MS - 1000,
+      messageId,
+    );
+
+    const response = await proseStatusRoute(
+      env,
+      new URL(`http://local/api/prose/status?chatId=${chatId}`),
+    );
+    const body = (await response.json()) as { pending: unknown[] };
+
+    expect(body.pending).toEqual([]);
+    expect(statusOf(db, messageId)).toBe('failed');
+  });
+
+  test('auto forgets a row that left the visible path instead of repairing it', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'auto');
+    const messageId = seedMessage(db, chatId, 's5', 'Her jaw works. "You asked." She waits.');
+    const inspection = await inspectReply(env, chatId, messageId);
+    expect(inspection.violations.length).toBeGreaterThan(0);
+    await setProseStatus(env, messageId, 'queued', inspection.violations);
+    // The reader regenerated while the job was queued: the row is now a hidden swipe.
+    exec(db, 'UPDATE messages SET active = 0 WHERE id = ?', messageId);
+
+    await withReply(
+      'She looks at the door. "You asked." The room is quiet.',
+      async (sent) => {
+        await maybeGuardProse(env, chatId, messageId, inspection);
+        expect(sent).toHaveLength(0);
+      },
+    );
+
+    expect(statusOf(db, messageId)).toBeNull();
   });
 });
 
