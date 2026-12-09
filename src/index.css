@@ -3268,6 +3268,20 @@ input[type="checkbox"] {
   .consult-pane-head .form-hint {
     display: none;
   }
+  /* The header is one row: eyebrow, model picker, reasoning picker, close. At phone
+     width the pickers overflowed and pushed the X off the right edge — a full-screen
+     dock with no visible close. The model select narrows, the Reasoning label drops
+     (the select keeps its value and an accessible name), and the row may wrap so a
+     future control lands on a second line instead of hiding the X. */
+  .consult-pane-head {
+    flex-wrap: wrap;
+  }
+  .consult-pane-head .consult-model-select {
+    max-width: 24ch;
+  }
+  .consult-pane-head .consult-reasoning-label {
+    display: none;
+  }
 }
 
 .consult-transcript {

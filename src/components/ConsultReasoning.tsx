@@ -58,12 +58,17 @@ export function ConsultReasoningPicker({
       }}
       title="How much the model may think before answering. Auto leaves it to the model; Off is fastest."
     >
-      <label htmlFor={id} style={{ cursor: disabled ? 'default' : 'pointer' }}>
+      <label
+        htmlFor={id}
+        className="consult-reasoning-label"
+        style={{ cursor: disabled ? 'default' : 'pointer' }}
+      >
         Reasoning
       </label>
       <select
         id={id}
         className="field"
+        aria-label="Reasoning effort"
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(parseReasoningEffort(event.target.value))}
