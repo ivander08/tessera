@@ -101,7 +101,8 @@ function useSetup(
   db: Database,
   chatId: string,
   proseGuard: 'off' | 'button' | 'auto',
-  responseLength: Craft['responseLength'] = 'short',
+  responseLength: Craft['responseLength'] = 5,
+  dialogueFrequency: Craft['dialogueFrequency'] = 'often',
 ): void {
   exec(
     db,
@@ -110,7 +111,7 @@ function useSetup(
     JSON.stringify({
       ...DEFAULT_SCENE_SETUP,
       proseGuard,
-      craft: { ...DEFAULT_CRAFT, responseLength },
+      craft: { ...DEFAULT_CRAFT, responseLength, dialogueFrequency },
     }),
     Date.now(),
   );
@@ -250,7 +251,7 @@ describe('inspectReply and the status lock', () => {
   test('the length setting flags the paragraph count, not the fill', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
-    useSetup(db, chatId, 'auto', 'reallyShort');
+    useSetup(db, chatId, 'auto', 2);
     const messageId = seedMessage(db, chatId, 'm10', 'One beat.\n\nTwo beats.');
 
     const two = await inspectReply(env, chatId, messageId);
@@ -272,7 +273,7 @@ describe('inspectReply and the status lock', () => {
   test('short flags six paragraphs and accepts five', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
-    useSetup(db, chatId, 'auto', 'short');
+    useSetup(db, chatId, 'auto', 5);
     const messageId = seedMessage(db, chatId, 'm12', 'One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.');
     expect(
       (await inspectReply(env, chatId, messageId)).violations.some(
@@ -417,7 +418,7 @@ describe('repairReply', () => {
       JSON.stringify({
         ...DEFAULT_SCENE_SETUP,
         proseGuard: 'button',
-        craft: { ...DEFAULT_CRAFT, responseLength: 'short' },
+        craft: { ...DEFAULT_CRAFT, responseLength: 5 },
       }),
       Date.now(),
     );
@@ -532,7 +533,7 @@ describe('repairReply', () => {
   test('a length-only repair merges paragraphs without a model call', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
-    useSetup(db, chatId, 'auto', 'reallyShort');
+    useSetup(db, chatId, 'auto', 2);
     const messageId = seedMessage(
       db,
       chatId,
@@ -570,7 +571,7 @@ describe('repairReply', () => {
   test('auto shows a length-only merge immediately and keeps the original as a swipe', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
-    useSetup(db, chatId, 'auto', 'reallyShort');
+    useSetup(db, chatId, 'auto', 2);
     const messageId = seedMessage(
       db,
       chatId,
@@ -603,7 +604,7 @@ describe('repairReply', () => {
 
   test('a length-only merge that would build a wall falls back to the model', async () => {    const { env, db } = await configured();
     const chatId = seedChat(db);
-    useSetup(db, chatId, 'auto', 'reallyShort');
+    useSetup(db, chatId, 'auto', 2);
     // Three paragraphs where the last two are long: merging lands over the cap, so the
     // merge refuses and the model call happens instead.
     const longA = `${'narration beat. '.repeat(24)}\n\n`;
@@ -639,7 +640,7 @@ describe('repairReply', () => {
   test('a length-only merge never touches a phone-message block', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
-    useSetup(db, chatId, 'auto', 'reallyShort');
+    useSetup(db, chatId, 'auto', 2);
     // The measured failure shape from the audit: three prose paragraphs plus a texting
     // block, ceiling 2. The merge must fuse only prose paragraphs and leave the block
     // alone — joining it moved its first line off the line start and the dialogue gate
@@ -691,5 +692,56 @@ describe('repairReply', () => {
     const result = await repairReply(env, chatId, messageId, { activate: false });
     expect(result.violations).toEqual([]);
     expect(result.id).toBeUndefined();
+  });
+});
+
+describe('dialogueShare', () => {
+  const speech = '"We should leave before the tide turns and the road floods behind us." ';
+
+  test('a silent chat flags a talky reply by share, not by count', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'auto', 5, 'silent');
+    // 156 spoken words against 3 narrated ones: 98% dialogue in two paragraphs.
+    const messageId = seedMessage(db, chatId, 'm20', `She looks up.\n\n${speech.repeat(12).trim()}`);
+
+    const inspection = await inspectReply(env, chatId, messageId);
+    const share = inspection.violations.find((violation) => violation.kind === 'dialogueShare');
+    expect(share?.detail).toBe('98% dialogue against a ceiling of 15%');
+    expect(inspection.violations.some((violation) => violation.kind === 'length')).toBe(false);
+  });
+
+  test('auto records dialogue-only findings as issues without spending a call', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'auto', 5, 'silent');
+    const messageId = seedMessage(db, chatId, 'm21', `She looks up.\n\n${speech.repeat(12).trim()}`);
+    const inspection = await inspectReply(env, chatId, messageId);
+    await setProseStatus(env, messageId, 'queued', inspection.violations);
+
+    await withReply('unused', async (sent) => {
+      await maybeGuardProse(env, chatId, messageId, inspection);
+      expect(sent).toHaveLength(0);
+    });
+    expect(statusOf(db, messageId)).toBe('issues');
+  });
+
+  test('a mixed finding still repairs the fixable half', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'auto', 5, 'silent');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm22',
+      `Her jaw works.\n\n${speech.repeat(12).trim()}`,
+    );
+
+    await withReply(`She looks away.\n\n${speech.repeat(12).trim()}`, async (sent) => {
+      const result = await repairReply(env, chatId, messageId, { activate: false });
+      expect(sent).toHaveLength(1);
+      expect(result.id).toBeString();
+      expect(result.noFixable).toBeUndefined();
+    });
   });
 });

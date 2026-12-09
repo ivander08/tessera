@@ -72,7 +72,7 @@ async function requireSummary(
   return row;
 }
 
-function fieldValue(setup: SceneSetup, field: ScenePatchField): string {
+function fieldValue(setup: SceneSetup, field: ScenePatchField): string | number {
   if (field === 'proseGuard') return setup.proseGuard;
   if (field === 'memoryMode') return setup.memoryMode;
   return setup.craft[field];
@@ -221,7 +221,7 @@ export async function applyDiagnoseFix(
         throw new Error(`"${fix.value}" is not a valid ${fix.field}`);
       }
       if (after === before) throw new Error(`${fix.field} is already ${after}`);
-      return { kind: fix.kind, label: fix.label, before, after };
+      return { kind: fix.kind, label: fix.label, before: String(before), after: String(after) };
     }
   }
 }

@@ -22,23 +22,28 @@ import { claimProse, clearProseStatus, setProseStatus } from './state';
  */
 
 /**
- * Paragraph ceilings by length setting.
- *
- * This is the setting's own stated maximum, matching `LENGTH_LINE` in `craftBlock` and the
- * panel's description — not a slackened one. The old table allowed three paragraphs under
- * "at most two" and six under "three to five", so a reply could be visibly over the setting
- * and still report clean. The adaptive modes use their climax maximum.
+ * The paragraph ceiling is the setting itself: a number means "at most N", and the two
+ * named values carry no count. Prompt and guard agree by construction — there is no
+ * table left to drift from what the craft block sends.
  */
-const PARAGRAPH_CEILING: Record<Craft['responseLength'], number | null> = {
+function paragraphCeiling(value: Craft['responseLength']): number | null {
+  return typeof value === 'number' ? value : null;
+}
+
+/**
+ * Dialogue share ceilings by frequency setting, as fractions of the reply's words.
+ *
+ * Each sits just above its setting's stated aim — silent aims at 0-10% and fires past
+ * 15% — so a borderline reply does not badge. `balanced` aims at roughly half and only
+ * fires on a clear overshoot; `off` leaves the share to the card.
+ */
+const DIALOGUE_SHARE_CEILING: Record<Craft['dialogueFrequency'], number | null> = {
   off: null,
-  reallyShort: 2,
-  short: 5,
-  medium: 9,
-  long: 15,
-  noLimit: null,
-  adaptiveShort: 8,
-  adaptiveMedium: 12,
-  adaptiveLong: 18,
+  silent: 0.15,
+  sparse: 0.35,
+  balanced: 0.65,
+  often: 0.85,
+  talkative: 0.95,
 };
 
 export interface RepairOptions {
@@ -61,6 +66,12 @@ export interface RepairResult {
    * failure of the reader's text and not a fixed version: the status is cleared instead.
    */
   discarded?: boolean;
+  /**
+   * The findings are real but nothing a rewrite may touch — dialogue balance, which the
+   * repair's preserve-every-line contract forbids cutting. The caller records `issues`
+   * instead of spending a model call that can only fail.
+   */
+  noFixable?: boolean;
 }
 
 interface TargetRow {
@@ -114,7 +125,8 @@ export async function inspectReply(
   const violations = detectViolations(target.content, {
     bans: setup.proseBans,
     previous,
-    maxParagraphs: PARAGRAPH_CEILING[setup.craft.responseLength] ?? null,
+    maxParagraphs: paragraphCeiling(setup.craft.responseLength),
+    dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
   });
 
   return { setup, target, previous, violations };
@@ -276,7 +288,12 @@ export async function repairReply(
     return { violations, discarded: true };
   }
 
-  const ceiling = PARAGRAPH_CEILING[setup.craft.responseLength] ?? null;
+  // Dialogue balance is flagged, never rewritten: the repair's contract preserves every
+  // quoted line exactly, so a dialogue-only finding has nothing a rewrite may touch.
+  const fixable = violations.filter((violation) => violation.kind !== 'dialogueShare');
+  if (fixable.length === 0 && !polish) return { violations, noFixable: true };
+
+  const ceiling = paragraphCeiling(setup.craft.responseLength);
   const lengthOnly =
     violations.length > 0 && violations.every((violation) => violation.kind === 'length');
 
@@ -338,7 +355,8 @@ export async function repairReply(
   const after = detectViolations(repaired, {
     bans: setup.proseBans,
     previous,
-    maxParagraphs: PARAGRAPH_CEILING[setup.craft.responseLength] ?? null,
+    maxParagraphs: paragraphCeiling(setup.craft.responseLength),
+    dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
   });
   if (polish) {
     // There was nothing to fix, so there is no violation count to improve. The only
@@ -422,6 +440,8 @@ export async function maybeGuardProse(
     );
     if (result.discarded) {
       await clearProseStatus(env, messageId);
+    } else if (result.noFixable) {
+      await setProseStatus(env, messageId, 'issues', result.violations);
     } else {
       await setProseStatus(env, messageId, 'done', result.violations);
     }

@@ -5,7 +5,10 @@ import {
   CRAFT_ENUMS,
   CRAFT_TOGGLES,
   PROSE_GUARD_OPTIONS,
+  RESPONSE_LENGTH_MAX,
+  RESPONSE_LENGTH_MIN,
   TIME_PACE_OPTIONS,
+  describeResponseLength,
   type Craft,
   type SceneSetup,
 } from '../lib/scene/setup';
@@ -13,6 +16,9 @@ import {
   renderAntiRepetition,
   renderContentPolicy,
   renderCraftBlock,
+  renderCraftDensity,
+  renderCraftDialogue,
+  renderCraftLength,
   renderVocalisation,
 } from '../lib/prompt/craftBlock';
 import { copyText } from '../lib/clipboard';
@@ -84,6 +90,9 @@ const ALL_KEYS: string[] = [
   ...CRAFT_TOGGLES.map((toggle) => String(toggle.key)),
   ...CRAFT_ENUMS.map((entry) => String(entry.key)),
 ];
+// The length slider is not an enum row, but it keeps its old seat between internal
+// thoughts and paragraph density rather than dropping to the end of the list.
+ALL_KEYS.splice(ALL_KEYS.indexOf('povInteriority') + 1, 0, 'responseLength');
 
 /** The two option lists keyed by their own key, so a lookup is a field access. */
 const TOGGLE_BY_KEY: Record<string, (typeof CRAFT_TOGGLES)[number]> = Object.fromEntries(
@@ -386,7 +395,57 @@ function CraftControls({
   const prefixKeys = ALL_KEYS.filter((key) => sideOf(key) === 'prefix');
   const tailKeys = ALL_KEYS.filter((key) => sideOf(key) === 'tail');
 
+  function lengthRow() {
+    const key = 'responseLength';
+    const value = craft.responseLength;
+    const numeric = typeof value === 'number';
+    return (
+      <div key={key} className="form-row" aria-busy={pendingKey === key}>
+        <span className="form-label">
+          <span>Response length</span>
+          <span className="form-hint">{describeResponseLength(value)}</span>
+        </span>
+        <span className="length-control">
+          <input
+            type="range"
+            min={RESPONSE_LENGTH_MIN}
+            max={RESPONSE_LENGTH_MAX}
+            step={1}
+            value={numeric ? value : RESPONSE_LENGTH_MAX}
+            disabled={pendingKey === key}
+            onChange={(event) => void onPatch({ responseLength: Number(event.target.value) })}
+            aria-label="Maximum paragraphs per reply"
+          />
+          <span className="length-meta">
+            <span className="length-readout">
+              {numeric ? `at most ${value}` : value === 'noLimit' ? 'no max' : 'off'}
+            </span>
+            <button
+              type="button"
+              className="btn quiet"
+              aria-pressed={value === 'noLimit'}
+              disabled={pendingKey === key}
+              onClick={() => void onPatch({ responseLength: 'noLimit' })}
+            >
+              No max
+            </button>
+            <button
+              type="button"
+              className="btn quiet"
+              aria-pressed={value === 'off'}
+              disabled={pendingKey === key}
+              onClick={() => void onPatch({ responseLength: 'off' })}
+            >
+              Off
+            </button>
+          </span>
+        </span>
+      </div>
+    );
+  }
+
   function row(key: string) {
+    if (key === 'responseLength') return lengthRow();
     const toggle = TOGGLE_BY_KEY[key];
     if (toggle) {
       return (
@@ -507,6 +566,9 @@ function CraftPreview({ craft }: { craft: Craft }) {
     { title: 'Content policy', side: 'tail', text: renderContentPolicy(craft) },
     { title: 'Vocalisation', side: 'tail', text: renderVocalisation(craft) },
     { title: 'Anti-repetition', side: 'tail', text: renderAntiRepetition(craft) },
+    { title: 'Reply length', side: 'tail', text: renderCraftLength(craft) },
+    { title: 'Paragraph density', side: 'tail', text: renderCraftDensity(craft) },
+    { title: 'Dialogue frequency', side: 'tail', text: renderCraftDialogue(craft) },
   ];
 
   const all = blocks

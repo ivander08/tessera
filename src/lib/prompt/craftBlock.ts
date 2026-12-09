@@ -507,24 +507,25 @@ const DISTANCE_LINE: Record<Craft['narrativeDistance'], string> = {
     "Narration takes its attitude from the POV character's temperament, mood, and relationship to the scene: what they find funny is narrated as funny, what they dread is narrated as ominous.",
 };
 
-const LENGTH_LINE: Record<Craft['responseLength'], string> = {
-  off: '',
-  reallyShort:
-    'At most two paragraphs, and one is usually better. No preamble, no recap, no scene-setting: react to what was just said or done and stop. A line of dialogue on its own is a complete reply.',
-  short:
-    'Three to five paragraphs in total, dialogue included.',
-  medium:
-    'Six to nine paragraphs in total, dialogue included.',
-  long: 'Ten to fifteen paragraphs in total, dialogue included.',
-  noLimit:
-    'The reply is as long as the scene demands: do not pad, and end early rather than filling space.',
-  adaptiveShort:
-    'The beat sets it, dialogue included: reactive two to three paragraphs, transitional three to four, developmental four to six, climax five to eight.',
-  adaptiveMedium:
-    'The beat sets it, dialogue included: reactive three to four, transitional four to six, developmental six to nine, climax eight to twelve.',
-  adaptiveLong:
-    'The beat sets it, dialogue included: reactive four to six, transitional six to nine, developmental nine to thirteen, climax twelve to eighteen.',
-};
+/**
+ * The length line for a ceiling. `'off'` maps to `''` so the assembly drops it.
+ *
+ * A ceiling, never a band: the old "three to five paragraphs" read as a target and the
+ * model filled it. "Small beats one or two, large beats up to N" keeps what the
+ * adaptive bands were for without naming a range per beat.
+ */
+function lengthLine(value: Craft['responseLength']): string {
+  if (value === 'off') return '';
+  if (value === 'noLimit') {
+    return 'The reply is as long as the scene demands: do not pad, and end early rather than filling space.';
+  }
+  const paragraphs = value === 1 ? 'paragraph' : 'paragraphs';
+  return (
+    `At most ${value} ${paragraphs} in total, dialogue included. ` +
+    `Small beats one or two paragraphs, large beats up to ${value}. ` +
+    'End the reply where the beat ends — fewer is always fine. Do not pad to reach the ceiling.'
+  );
+}
 
 /**
  * The same length line for the prompt TAIL; `''` when nothing should be sent.
@@ -537,7 +538,7 @@ const LENGTH_LINE: Record<Craft['responseLength'], string> = {
  * there costs nothing.
  */
 export function renderCraftLength(craft: Craft): string {
-  const line = LENGTH_LINE[craft.responseLength];
+  const line = lengthLine(craft.responseLength);
   // `noLimit` already says when to stop ("end early rather than filling space");
   // the stop clause would contradict a length whose whole point is no ceiling.
   if (line === '' || craft.responseLength === 'noLimit') return line;
@@ -610,9 +611,9 @@ const PROFANITY_LINE: Record<Craft['profanity'], string> = {
 const DIALOGUE_FREQUENCY_LINE: Record<Craft['dialogueFrequency'], string> = {
   off: '',
   silent:
-    'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. Aim for 0-10% dialogue.',
+    'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. Aim for 0-10% dialogue. At most two quoted lines per reply; many replies should have none.',
   sparse:
-    'A few exchanged lines per conversation, with narration doing the primary work between them. Aim for 20-30% dialogue.',
+    'A few exchanged lines per conversation, with narration doing the primary work between them. Aim for 20-30% dialogue. A few quoted lines at most per reply.',
   balanced: 'Conversations run to natural length: roughly half dialogue, half narration.',
   often:
     'Speech leads: most scenes are built around conversation, with narration as connective tissue. Aim for 70% dialogue.',
@@ -723,17 +724,7 @@ export function renderCraftBlock(craft: Craft): string {
   parts.push(TENSE_LINE[craft.tense]);
   parts.push(wrapped('craft_show_tell', SHOW_TELL_LINE[craft.showTell]));
   parts.push(wrapped('craft_distance', DISTANCE_LINE[craft.narrativeDistance]));
-  // The variation rule rides with the length line: a band is only a band if the model does
-  // not settle on one number inside it. Measured complaint: the reply count was correct and
-  // identical every turn, which reads as a template even when it is compliant.
-  parts.push(
-    wrapped(
-      'craft_length',
-      LENGTH_LINE[craft.responseLength] === ''
-        ? ''
-        : `${LENGTH_LINE[craft.responseLength]}\nDo not repeat the previous reply's paragraph count two turns running: move within the range.`,
-    ),
-  );
+  parts.push(wrapped('craft_length', lengthLine(craft.responseLength)));
   parts.push(wrapped('craft_rhythm', RHYTHM_LINE[craft.rhythm]));
   parts.push(wrapped('craft_figurative', FIGURATIVE_LINE[craft.figurative]));
   parts.push(wrapped('craft_vocabulary', VOCABULARY_LINE[craft.vocabulary]));

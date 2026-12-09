@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   detectViolations,
+  dialogueShare,
   firstSentence,
   learnFromEdit,
   preservesDialogue,
@@ -115,6 +116,54 @@ describe('detectViolations', () => {
       (e) => e.kind === 'length',
     );
     expect(found?.detail).toBe('3 paragraphs against a ceiling of 2');
+  });
+});
+
+describe('dialogueShare', () => {
+  const speech = '"We should leave before the tide turns and the road floods behind us." ';
+
+  test('flags a reply over its dialogue ceiling', () => {
+    // 156 spoken words against 3 narrated ones: 98% dialogue.
+    const reply = `She looks up.\n\n${speech.repeat(12).trim()}`;
+    const found = detectViolations(reply, { dialogueMax: 0.15 }).find(
+      (entry) => entry.kind === 'dialogueShare',
+    );
+    expect(found?.detail).toBe('98% dialogue against a ceiling of 15%');
+    expect(
+      detectViolations(reply, { dialogueMax: 0.99 }).some(
+        (entry) => entry.kind === 'dialogueShare',
+      ),
+    ).toBe(false);
+  });
+
+  test('accepts a narration-led reply under the ceiling', () => {
+    const narration = 'She watches the rain run down the window while the kettle ticks. ';
+    const reply = `${narration.repeat(11).trim()} "We should leave soon."`;
+    expect(dialogueShare(reply)).not.toBeNull();
+    expect(
+      detectViolations(reply, { dialogueMax: 0.15 }).some(
+        (entry) => entry.kind === 'dialogueShare',
+      ),
+    ).toBe(false);
+  });
+
+  test('exempts a short reply no matter how talky', () => {
+    const reply = '"Fine, we leave now." She nods.';
+    expect(dialogueShare(reply)).toBeNull();
+    expect(
+      detectViolations(reply, { dialogueMax: 0.15 }).some(
+        (entry) => entry.kind === 'dialogueShare',
+      ),
+    ).toBe(false);
+  });
+
+  test('counts phone-message lines as dialogue', () => {
+    const reply = `She stares at the phone.\n\n**syd**: ${'wait for me outside the gate '.repeat(24).trim()}`;
+    expect(
+      detectViolations(reply, { dialogueMax: 0.15 }).some(
+        (entry) => entry.kind === 'dialogueShare',
+      ),
+    ).toBe(true);
   });
 });
 

@@ -20,6 +20,7 @@ import {
   type DiagnoseFix,
   type DiagnoseTurn,
 } from '../../src/lib/diagnoseTypes';
+import { RESPONSE_LENGTH_MAX, RESPONSE_LENGTH_MIN } from '../../src/lib/scene/setup';
 import type { WireMessage } from './providers/types';
 import type { ReasoningEffort } from '../../src/lib/reasoning';
 import { characterBlock, parseCard, personaBlock } from './chatConsult';
@@ -61,7 +62,7 @@ const DIAGNOSE_SYSTEM = [
   '  * summary.delete: remove a scene or arc from the prompt and recall. "id" required.',
   '  * summary.edit: replace a summary’s text, for a summary that teaches the wrong thing. "id" and "content" required.',
   '  * proseBan.add: add a phrase to the prose guard’s narration bans. "phrase" required.',
-  '  * scene.patch: change one writing setting. "field" must be one of responseLength, dialogueFrequency, density, momentum, proseGuard, memoryMode; "value" is the new enum value.',
+  '  * scene.patch: change one writing setting. "field" must be one of responseLength, dialogueFrequency, density, momentum, proseGuard, memoryMode. "value" is the new setting: a paragraph ceiling 1-15 for responseLength (or "off"/"noLimit"), the enum value otherwise.',
   '- The reader approves every fix. You never apply one.',
   '',
   `# Output
@@ -801,8 +802,24 @@ export function parseDiagnoseFix(value: unknown): DiagnoseFix | null {
     }
     case 'scene.patch': {
       const field = asString(record.field).trim();
-      const value = asString(record.value).trim();
       if (!SCENE_PATCH_FIELDS.includes(field as (typeof SCENE_PATCH_FIELDS)[number])) return null;
+      if (field === 'responseLength') {
+        const raw = record.value;
+        if (
+          typeof raw === 'number' &&
+          Number.isInteger(raw) &&
+          raw >= RESPONSE_LENGTH_MIN &&
+          raw <= RESPONSE_LENGTH_MAX
+        ) {
+          return { kind: 'scene.patch', field, value: raw, label, detail };
+        }
+        const named = asString(raw).trim();
+        if (named === 'off' || named === 'noLimit') {
+          return { kind: 'scene.patch', field, value: named, label, detail };
+        }
+        return null;
+      }
+      const value = asString(record.value).trim();
       if (value.length === 0) return null;
       return {
         kind: 'scene.patch',

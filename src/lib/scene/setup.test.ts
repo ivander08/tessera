@@ -158,7 +158,7 @@ describe('parseSceneSetup — craft', () => {
         tense: 'present',
         showTell: 'show',
         narrativeDistance: 'fid',
-        responseLength: 'adaptiveLong',
+        responseLength: 15,
         density: 'dense',
         rhythm: 'percussive',
         figurative: 'saturated',
@@ -215,5 +215,33 @@ describe('parseSceneSetup — craft', () => {
 
   test('the content policy is a flag on craft, not a separate document', () => {
     expect('nsfw' in parseSceneSetup({}).craft).toBe(false);
+  });
+
+  test('a legacy band name migrates to its ceiling on read', () => {
+    expect(parseSceneSetup({ craft: { responseLength: 'short' } }).craft.responseLength).toBe(5);
+    expect(
+      parseSceneSetup({ craft: { responseLength: 'adaptiveShort' } }).craft.responseLength,
+    ).toBe(8);
+    expect(
+      parseSceneSetup({ craft: { responseLength: 'adaptiveLong' } }).craft.responseLength,
+    ).toBe(15);
+    expect(parseSceneSetup({ craft: { responseLength: 'off' } }).craft.responseLength).toBe(
+      'off',
+    );
+  });
+
+  test('a ceiling clamps into the slider instead of falling back', () => {
+    expect(parseSceneSetup({ craft: { responseLength: 40 } }).craft.responseLength).toBe(15);
+    expect(parseSceneSetup({ craft: { responseLength: 0 } }).craft.responseLength).toBe(1);
+    expect(parseSceneSetup({ craft: { responseLength: 4.6 } }).craft.responseLength).toBe(5);
+  });
+
+  test('an unreadable ceiling falls back per field', () => {
+    expect(parseSceneSetup({ craft: { responseLength: 'nonsense' } }).craft.responseLength).toBe(
+      DEFAULT_CRAFT.responseLength,
+    );
+    expect(parseSceneSetup({ craft: { responseLength: NaN } }).craft.responseLength).toBe(
+      DEFAULT_CRAFT.responseLength,
+    );
   });
 });

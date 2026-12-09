@@ -175,17 +175,14 @@ export interface Craft {
     | 'close'
     | 'fid'
     | 'adaptive';
-  /** How long a reply runs. */
-  responseLength:
-    | 'off'
-    | 'reallyShort'
-    | 'short'
-    | 'medium'
-    | 'long'
-    | 'noLimit'
-    | 'adaptiveShort'
-    | 'adaptiveMedium'
-    | 'adaptiveLong';
+  /**
+   * How long a reply runs: a paragraph ceiling.
+   *
+   * A number is "at most N paragraphs, dialogue included, fewer always fine" — the
+   * guard enforces the same number. `'noLimit'` keeps the end-early guidance without a
+   * ceiling; `'off'` says nothing and leaves the length to the card.
+   */
+  responseLength: number | 'off' | 'noLimit';
   /** Sentences per paragraph. */
   density: 'off' | 'minimal' | 'light' | 'standard' | 'full' | 'dense' | 'adaptive';
   /** Sentence length and shape. */
@@ -263,7 +260,7 @@ export const DEFAULT_CRAFT: Craft = {
   // "really good" on the live chats (fid + dynamic rhythm + heavy profanity), so it is the
   // default a new chat starts from. `dynamic` rhythm is already the default here.
   narrativeDistance: 'fid',
-  responseLength: 'short',
+  responseLength: 5,
   density: 'standard',
   rhythm: 'dynamic',
   figurative: 'moderate',
@@ -566,65 +563,42 @@ export const DISTANCE_OPTIONS: Array<{
   },
 ];
 
-export const LENGTH_OPTIONS: Array<{
-  value: Craft['responseLength'];
-  label: string;
-  description: string;
-}> = [
-  {
-    value: 'off',
-    label: 'Leave it to the card',
-    description: 'Tessera says nothing about this.',
-  },
-  {
-    value: 'reallyShort',
-    label: 'Really short',
-    description:
-      'At most two paragraphs, and one is usually better. Reacts and stops — no preamble, no recap. A line of dialogue on its own is a complete reply.',
-  },
-  {
-    value: 'short',
-    label: 'Short',
-    description:
-      'Three to five paragraphs in total, dialogue included.',
-  },
-  {
-    value: 'medium',
-    label: 'Medium',
-    description:
-      'Six to nine paragraphs in total, dialogue included.',
-  },
-  {
-    value: 'long',
-    label: 'Long',
-    description:
-      'Ten to fifteen paragraphs in total, dialogue included.',
-  },
-  {
-    value: 'noLimit',
-    label: 'No set limit',
-    description:
-      'The reply is as long as the scene demands: do not pad, and end early rather than filling space.',
-  },
-  {
-    value: 'adaptiveShort',
-    label: 'Adaptive short',
-    description:
-      'The beat sets it, dialogue included: reactive two to three paragraphs, transitional three to four, developmental four to six, climax five to eight.',
-  },
-  {
-    value: 'adaptiveMedium',
-    label: 'Adaptive medium',
-    description:
-      'The beat sets it, dialogue included: reactive three to four, transitional four to six, developmental six to nine, climax eight to twelve.',
-  },
-  {
-    value: 'adaptiveLong',
-    label: 'Adaptive long',
-    description:
-      'The beat sets it, dialogue included: reactive four to six, transitional six to nine, developmental nine to thirteen, climax twelve to eighteen.',
-  },
-];
+/**
+ * The reply-length slider: a paragraph ceiling, not a band.
+ *
+ * The old enum ("short" = three to five paragraphs) read as a target: the model filled
+ * the band, and a variation rule forced it to move within the range. A ceiling reads as
+ * a limit — "at most N, fewer is fine" — which is what the setting always meant. The
+ * guard enforces the same number, so the prompt and the repair agree by construction.
+ */
+export const RESPONSE_LENGTH_MIN = 1;
+export const RESPONSE_LENGTH_MAX = 15;
+
+/**
+ * What an old banded value means as a ceiling. Applied in `parseCraft`, so a stored
+ * chat migrates on read: adaptive bands keep their climax as the max and gain
+ * permission to write short on quiet beats.
+ */
+export const LEGACY_RESPONSE_LENGTH: Record<string, number | 'off' | 'noLimit'> = {
+  off: 'off',
+  reallyShort: 2,
+  short: 5,
+  medium: 9,
+  long: 15,
+  noLimit: 'noLimit',
+  adaptiveShort: 8,
+  adaptiveMedium: 12,
+  adaptiveLong: 15,
+};
+
+/** The panel hint for a ceiling, in the prompt's own terms. */
+export function describeResponseLength(value: Craft['responseLength']): string {
+  if (value === 'off') return 'Tessera says nothing about this.';
+  if (value === 'noLimit') {
+    return 'The reply is as long as the scene demands: do not pad, and end early rather than filling space.';
+  }
+  return `At most ${value} paragraph${value === 1 ? '' : 's'} in total, dialogue included. Fewer is always fine.`;
+}
 
 export const DENSITY_OPTIONS: Array<{
   value: Craft['density'];
@@ -835,13 +809,13 @@ export const DIALOGUE_FREQUENCY_OPTIONS: Array<{
     value: 'silent',
     label: 'Silent',
     description:
-      'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. Aim for 0-10% dialogue.',
+      'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. Aim for 0-10% dialogue. At most two quoted lines per reply; many replies should have none.',
   },
   {
     value: 'sparse',
     label: 'Sparse',
     description:
-      'A few exchanged lines per conversation, with narration doing the primary work between them. Aim for 20-30% dialogue.',
+      'A few exchanged lines per conversation, with narration doing the primary work between them. Aim for 20-30% dialogue. A few quoted lines at most per reply.',
   },
   {
     value: 'balanced',
@@ -1168,7 +1142,6 @@ const MOMENTUM_MODES = new Set<string>(MOMENTUM_OPTIONS.map((option) => option.v
 const TENSE_MODES = new Set<string>(TENSE_OPTIONS.map((option) => option.value));
 const SHOW_TELL_MODES = new Set<string>(SHOW_TELL_OPTIONS.map((option) => option.value));
 const DISTANCE_MODES = new Set<string>(DISTANCE_OPTIONS.map((option) => option.value));
-const LENGTH_MODES = new Set<string>(LENGTH_OPTIONS.map((option) => option.value));
 const DENSITY_MODES = new Set<string>(DENSITY_OPTIONS.map((option) => option.value));
 const RHYTHM_MODES = new Set<string>(RHYTHM_OPTIONS.map((option) => option.value));
 const FIGURATIVE_MODES = new Set<string>(FIGURATIVE_OPTIONS.map((option) => option.value));
@@ -1266,12 +1239,6 @@ export const CRAFT_ENUMS: CraftEnumRow[] = [
     label: 'Internal thoughts',
     description: 'How often the POV character thinks in their own voice.',
     options: POV_INTERIORITY_OPTIONS,
-  },
-  {
-    key: 'responseLength',
-    label: 'Response length',
-    description: 'How long a reply runs.',
-    options: LENGTH_OPTIONS,
   },
   {
     key: 'density',
@@ -1461,7 +1428,7 @@ function parseCraft(value: unknown, fallback: Craft): Craft {
     tense: oneOf('tense', TENSE_MODES),
     showTell: oneOf('showTell', SHOW_TELL_MODES),
     narrativeDistance: oneOf('narrativeDistance', DISTANCE_MODES),
-    responseLength: oneOf('responseLength', LENGTH_MODES),
+    responseLength: parseResponseLength(record.responseLength, fallback.responseLength),
     density: oneOf('density', DENSITY_MODES),
     rhythm: oneOf('rhythm', RHYTHM_MODES),
     figurative: oneOf('figurative', FIGURATIVE_MODES),
@@ -1476,4 +1443,23 @@ function parseCraft(value: unknown, fallback: Craft): Craft {
     bonds: flag('bonds'),
     threads: flag('threads'),
   };
+}
+
+/**
+ * A ceiling from anything: a slider number, the two named values, or a legacy band
+ * name from a stored chat. Out-of-range numbers clamp — a patch that says 40 means
+ * "long", not "broken".
+ */
+function parseResponseLength(
+  value: unknown,
+  fallback: Craft['responseLength'],
+): Craft['responseLength'] {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.min(RESPONSE_LENGTH_MAX, Math.max(RESPONSE_LENGTH_MIN, Math.round(value)));
+  }
+  if (value === 'off' || value === 'noLimit') return value;
+  if (typeof value === 'string' && value in LEGACY_RESPONSE_LENGTH) {
+    return LEGACY_RESPONSE_LENGTH[value];
+  }
+  return fallback;
 }

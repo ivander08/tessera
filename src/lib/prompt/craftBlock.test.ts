@@ -118,7 +118,7 @@ describe('renderCraftBlock', () => {
       tense: 'past',
       showTell: 'show',
       narrativeDistance: 'fid',
-      responseLength: 'short',
+      responseLength: 5,
       density: 'dense',
       rhythm: 'percussive',
       figurative: 'saturated',
@@ -251,6 +251,17 @@ describe('renderCraftBlock', () => {
     expect(renderCraftBlock(DEFAULT_CRAFT)).not.toContain('A silent scene is allowed');
   });
 
+  test('the quiet frequencies name a quoted-line count, not only a percentage', () => {
+    // Percentages are uncountable mid-reply; a line count is checkable while writing.
+    // The panel shows these same sentences — see DIALOGUE_FREQUENCY_OPTIONS.
+    expect(renderCraftDialogue({ ...DEFAULT_CRAFT, dialogueFrequency: 'silent' })).toContain(
+      'At most two quoted lines per reply; many replies should have none.',
+    );
+    expect(renderCraftDialogue({ ...DEFAULT_CRAFT, dialogueFrequency: 'sparse' })).toContain(
+      'A few quoted lines at most per reply.',
+    );
+  });
+
   test("profanity 'heavy' is load-bearing, not advisory", () => {
     // The failure the wording exists to fix: a conservative model (deepseek-v4.1-flash)
     // reads "frequent and strong" as permission and swears like the "natural" tier. So
@@ -371,49 +382,42 @@ describe('renderCraftBlock — internal thoughts', () => {
   });
 });
 
-describe('renderCraftBlock — reply length counts every paragraph', () => {
+describe('renderCraftBlock — reply length is a ceiling', () => {
   // The rule that produced three-line replies while being obeyed: "under four paragraphs;
   // paragraphs that are dialogue do not count". A reply of three dialogue paragraphs plus
   // one narration paragraph was compliant, and read as clipped.
-  test('no length option exempts dialogue', () => {
-    for (const value of [
-      'reallyShort',
-      'short',
-      'medium',
-      'long',
-      'noLimit',
-      'adaptiveShort',
-      'adaptiveMedium',
-      'adaptiveLong',
-    ] as const) {
+  test('no ceiling exempts dialogue', () => {
+    for (const value of [1, 5, 9, 15, 'noLimit'] as const) {
       const block = renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: value });
       expect(block).not.toContain('do not count');
       expect(block).not.toContain('dialogue paragraphs do not');
     }
   });
 
-  test('the fixed lengths are a band, in total paragraphs', () => {
-    expect(renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 'short' })).toContain(
-      'Three to five paragraphs in total, dialogue included',
+  test('a ceiling states a maximum, in total paragraphs', () => {
+    expect(renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 5 })).toContain(
+      'At most 5 paragraphs in total, dialogue included',
     );
-    expect(renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 'medium' })).toContain(
-      'Six to nine paragraphs in total',
+    expect(renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 1 })).toContain(
+      'At most 1 paragraph in total',
     );
   });
 
-  test('the adaptive lengths name a range per beat', () => {
-    const block = renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 'adaptiveMedium' });
-    expect(block).toContain('reactive three to four');
-    expect(block).toContain('developmental six to nine');
+  test('a ceiling permits fewer and forbids padding', () => {
+    const block = renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 5 });
+    expect(block).toContain('fewer is always fine');
+    expect(block).toContain('Do not pad to reach the ceiling');
   });
 
-  test('a length is accompanied by the rule that keeps it from becoming a metronome', () => {
-    const block = renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 'medium' });
-    expect(block).toContain("Do not repeat the previous reply's paragraph count");
+  test('no variation rule rides with the ceiling', () => {
+    // The old band forced the model to move within its range; a ceiling has no range to
+    // move in, and counts vary naturally because beats do.
+    const block = renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 5 });
+    expect(block).not.toContain("Do not repeat the previous reply's paragraph count");
   });
 
-  test('an off length adds neither the range nor the variation rule', () => {
+  test('an off length adds no length line', () => {
     const block = renderCraftBlock({ ...DEFAULT_CRAFT, responseLength: 'off' });
-    expect(block).not.toContain('paragraph count');
+    expect(block).not.toContain('craft_length');
   });
 });

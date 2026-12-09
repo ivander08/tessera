@@ -2802,6 +2802,31 @@ input[type="checkbox"] {
   color: var(--ink-faint);
 }
 
+/* The reply-length slider row: a full-width range with its readout and the two named
+   modes beneath it. The readout carries the value; the buttons switch to the modes a
+   number cannot express. */
+.length-control {
+  display: grid;
+  gap: 8px;
+}
+
+.length-control input[type="range"] {
+  width: 100%;
+  accent-color: var(--action);
+}
+
+.length-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.length-readout {
+  flex: 1;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+
 .field-list {
   display: grid;
   gap: 12px;

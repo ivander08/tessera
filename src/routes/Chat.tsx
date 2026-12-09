@@ -1303,6 +1303,7 @@ export default function Chat() {
           already?: boolean;
           status?: ProseStatus;
           discarded?: boolean;
+          noFixable?: boolean;
         }>('/api/prose/fix', {
           method: 'POST',
           body: JSON.stringify({ chatId: id, messageId }),
@@ -1318,6 +1319,14 @@ export default function Chat() {
         // add; the row's own chip and the status poll show that repair landing.
         if (result.already) {
           if (result.status === 'done') toast.success('Already fixed — swipe to compare.');
+          reload();
+          return;
+        }
+        // Real findings, nothing a rewrite may touch — dialogue balance, which the
+        // preserve-every-line contract forbids cutting. The row keeps its issues badge;
+        // the reader regenerates or trims the quoted lines by hand.
+        if (result.noFixable) {
+          toast.failure('Flagged only — dialogue balance has no automatic fix.');
           reload();
           return;
         }

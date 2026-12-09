@@ -85,7 +85,8 @@ export type DiagnoseFix =
   | {
       kind: 'scene.patch';
       field: ScenePatchField;
-      value: string;
+      /** A number for responseLength (the paragraph ceiling), a string otherwise. */
+      value: string | number;
       label: string;
       detail?: string;
     };

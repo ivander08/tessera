@@ -8,10 +8,11 @@
  * is the thing that failed in the first place. It catches the failures that are cheap to
  * see and were measured in a real chat: the stocked body beat, a reply that opens on the
  * previous reply's sentence, a narration sentence that chains three "and" clauses, and a
- * reply that ran past its own length setting. Anything subtler is left to the reader.
+ * reply that ran past its own length setting, and a reply that talks past its dialogue
+ * setting. Anything subtler is left to the reader.
  */
 
-export type GuardKind = 'banned' | 'opening' | 'andChain' | 'repetition' | 'length';
+export type GuardKind = 'banned' | 'opening' | 'andChain' | 'repetition' | 'length' | 'dialogueShare';
 
 export interface GuardViolation {
   kind: GuardKind;
@@ -31,6 +32,12 @@ export interface GuardOptions {
    * Deliberately slack: the setting says five paragraphs, a compliant six is not a bug.
    */
   maxParagraphs?: number | null;
+  /**
+   * Dialogue share ceiling for the chat's frequency setting, 0 to 1. `null` means no
+   * ceiling. Replies under `DIALOGUE_SHARE_MIN_WORDS` are exempt — a percentage of
+   * twenty words is noise, not a finding.
+   */
+  dialogueMax?: number | null;
 }
 
 /**
@@ -152,6 +159,27 @@ export function recentPhrases(previous: string[], limit = 3): string[] {
     .map((line) => (line.length > 180 ? `${line.slice(0, 180)}…` : line));
 }
 
+/**
+ * Replies shorter than this are exempt from the dialogue-share check: on twenty words a
+ * single quoted line is half the reply, and flagging that would punish every short
+ * answer. Percentages only mean something once there is enough text to divide.
+ */
+export const DIALOGUE_SHARE_MIN_WORDS = 120;
+
+/**
+ * The share of a reply's words that are quoted speech or digital text, or null when
+ * the reply is too short to judge. Phone-message lines count as dialogue — they are
+ * one speaker's message, not narration.
+ */
+export function dialogueShare(content: string): number | null {
+  const { narration, dialogue } = splitDialogue(content);
+  const spoken = dialogue.join(' ').toLowerCase().match(/[a-z0-9']+/g)?.length ?? 0;
+  const narrated = narration.toLowerCase().match(/[a-z0-9']+/g)?.length ?? 0;
+  const total = spoken + narrated;
+  if (total < DIALOGUE_SHARE_MIN_WORDS) return null;
+  return spoken / total;
+}
+
 function shingles(words: string[], size: number): string[] {
   const out: string[] = [];
   for (let i = 0; i + size <= words.length; i += 1) out.push(words.slice(i, i + size).join(' '));
@@ -262,6 +290,19 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
         kind: 'length',
         detail: `${paragraphs.length} paragraphs against a ceiling of ${options.maxParagraphs}`,
         snippet: `${paragraphs.length} paragraphs`,
+      });
+    }
+  }
+
+  if (options.dialogueMax != null) {
+    const share = dialogueShare(content);
+    if (share !== null && share > options.dialogueMax) {
+      const percent = Math.round(share * 100);
+      const ceiling = Math.round(options.dialogueMax * 100);
+      violations.push({
+        kind: 'dialogueShare',
+        detail: `${percent}% dialogue against a ceiling of ${ceiling}%`,
+        snippet: `${percent}% dialogue`,
       });
     }
   }

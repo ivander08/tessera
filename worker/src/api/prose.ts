@@ -53,6 +53,13 @@ export async function proseFixRoute(req: Request, env: Env): Promise<Response> {
         await clearProseStatus(env, body.messageId);
         return json({ discarded: true, violations: [] });
       }
+      if (result.noFixable) {
+        // Real findings, nothing a rewrite may touch — dialogue balance, which the
+        // preserve-every-line contract forbids cutting. `issues`, not `failed`: the
+        // reply is flagged, the repair did not fail, and no model call was spent.
+        await setProseStatus(env, body.messageId, 'issues', result.violations);
+        return json({ noFixable: true, violations: result.violations });
+      }
       await setProseStatus(env, body.messageId, 'done', result.violations);
       return json(result);
     } catch (error) {
