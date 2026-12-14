@@ -726,6 +726,44 @@ describe('dialogueShare', () => {
     expect(statusOf(db, messageId)).toBe('issues');
   });
 
+  test('a repair carries the target state snapshot onto the new row', async () => {
+    for (const activate of [true, false]) {
+      const { env, db } = await configured();
+      const chatId = seedChat(db);
+      useSetup(db, chatId, 'button', 2);
+      const messageId = seedMessage(
+        db,
+        chatId,
+        `m30${activate ? 'a' : 'b'}`,
+        'One beat here. "Line."\n\nTwo beats now.\n\nThree beats done.',
+      );
+      exec(db, 'UPDATE messages SET state_json = ? WHERE id = ?', '{"location":"Dockside"}', messageId);
+
+      // Length-only: a paragraph count must not need the model, on either branch.
+      const original = globalThis.fetch;
+      globalThis.fetch = (() => {
+        throw new Error('a paragraph count must not need the model');
+      }) as unknown as typeof fetch;
+      try {
+        const result = await repairReply(env, chatId, messageId, { activate });
+        expect(result.id).toBeString();
+      } finally {
+        globalThis.fetch = original;
+      }
+
+      // Without the copy the row inherits the snapshot from before the turn, so the
+      // scene line under 2/2 reads as the previous scene instead of this one.
+      const repaired = one<{ state_json: string | null; active: number }>(
+        db,
+        'SELECT state_json, active FROM messages WHERE chat_id = ? AND source = ?',
+        chatId,
+        'prose',
+      );
+      expect(repaired?.state_json).toBe('{"location":"Dockside"}');
+      expect(repaired?.active).toBe(activate ? 1 : 0);
+    }
+  });
+
   test('a mixed finding still repairs the fixable half', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);

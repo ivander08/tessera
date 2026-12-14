@@ -51,11 +51,13 @@ interface MessageRow {
   content: string;
   active: number;
   source: string | null;
+  /** The world-state snapshot written for this turn, when one was recorded. */
+  state_json: string | null;
 }
 
 async function loadMessage(env: Env, chatId: string, id: string): Promise<MessageRow | null> {
   return await env.DB.prepare(
-    'SELECT seq, id, chat_id, parent_id, role, content, active, source FROM messages WHERE id = ? AND chat_id = ?',
+    'SELECT seq, id, chat_id, parent_id, role, content, active, source, state_json FROM messages WHERE id = ? AND chat_id = ?',
   )
     .bind(id, chatId)
     .first<MessageRow>();
@@ -418,6 +420,11 @@ export async function addAlternative(env: Env, req: Request): Promise<Response> 
  * so the corrected version becomes the one on screen and the model's original stays as the
  * other swipe. Auto runs while the reader is reading, so it must not swap the text under
  * them: the version is added inactive and only the swipe count changes.
+ *
+ * Either way the new row carries the target's state snapshot. A repair rewords the turn;
+ * it does not move the scene — and without the copy the row inherits the snapshot from
+ * before the turn, so the scene line under 2/2 reads as the previous scene instead of
+ * this one.
  */
 export async function addProseAlternative(
   env: Env,
@@ -426,19 +433,28 @@ export async function addProseAlternative(
   content: string,
   activate: boolean,
 ): Promise<string> {
-  if (activate) return await addAlternativeRow(env, chatId, targetId, content, null, 'prose');
-
   const message = await loadMessage(env, chatId, targetId);
   if (!message) throw new Error('message not found');
 
-  const id = crypto.randomUUID();
-  const now = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO messages (id, chat_id, parent_id, role, content, content_tokens, active, source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 0, 'prose', ?)`,
-  )
-    .bind(id, chatId, message.parent_id, message.role, content, estimate(content), now)
-    .run();
+  let id: string;
+  if (activate) {
+    id = await addAlternativeRow(env, chatId, targetId, content, null, 'prose');
+  } else {
+    id = crypto.randomUUID();
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO messages (id, chat_id, parent_id, role, content, content_tokens, active, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'prose', ?)`,
+    )
+      .bind(id, chatId, message.parent_id, message.role, content, estimate(content), now)
+      .run();
+  }
+
+  if (message.state_json) {
+    await env.DB.prepare('UPDATE messages SET state_json = ? WHERE id = ? AND chat_id = ?')
+      .bind(message.state_json, id, chatId)
+      .run();
+  }
   return id;
 }
 
