@@ -511,23 +511,65 @@ export function hasMessageLine(paragraph: string): boolean {
 }
 
 /**
+ * One dialogue line with model glyph noise canonicalized: whitespace runs, ellipsis
+ * spellings (`...`, `. . .`, `…`), quote-mark styles, and multi-character dashes all
+ * collapse to one form each. Only consistency matters here, not beauty — both sides go
+ * through the same function, so anything still different after this is a changed word,
+ * changed order, or changed line count. Words, case, and punctuation stay strict: the
+ * reader liked the dialogue, and silent edits to it are the one thing this feature must
+ * not do.
+ */
+export function normalizeDialogueLine(line: string): string {
+  return line
+    .replace(/\s+/g, ' ')
+    .replace(/\.\s*\.\s*\.|\u2026/g, '\u2026')
+    .replace(/[\u201c\u201d\u201e]/g, '"')
+    .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
+    .replace(/--|[\u2013]/g, '\u2014')
+    .replace(/^[\s"'\u201c\u201d]+|[\s"'\u201c\u201d]+$/g, '')
+    .trim();
+}
+
+/**
  * Whether a repair preserved every line of dialogue.
  *
  * The repair prompt says to change only narration, but a model asked to rewrite prose will
  * paraphrase a line and call it preserved. This is the check that rejects that: every
  * original line must still be present, in the same order, with its words intact. A repair
- * that merges two lines is rejected even if the meaning survived — the reader liked the
- * dialogue, and silent edits to it are the one thing this feature must not do.
+ * that merges two lines is rejected even if the meaning survived. Glyph noise alone
+ * (ellipsis or quote style) is not a change — see `normalizeDialogueLine`.
  */
 export function preservesDialogue(original: string, repaired: string): boolean {
-  const before = splitDialogue(original).dialogue
-    .map((line) => line.replace(/\s+/g, ' ').replace(/^[\s"\u201c\u201d]+|[\s"\u201c\u201d]+$/g, '').trim())
+  const before = splitDialogue(original)
+    .dialogue.map(normalizeDialogueLine)
     .filter((line) => line.length > 0);
-  const after = splitDialogue(repaired).dialogue
-    .map((line) => line.replace(/\s+/g, ' ').replace(/^[\s"\u201c\u201d]+|[\s"\u201c\u201d]+$/g, '').trim())
+  const after = splitDialogue(repaired)
+    .dialogue.map(normalizeDialogueLine)
     .filter((line) => line.length > 0);
   if (before.length !== after.length) return false;
   return before.every((line, index) => line === after[index]);
+}
+
+/**
+ * What the repair changed in the dialogue, as a message fragment — `(3 lines → 2)` for
+ * a count change, `("…" → "…")` with the first differing line pair otherwise — or null
+ * when the dialogue is preserved. A bare "the repair changed the dialogue" leaves the
+ * reader guessing whether the model paraphrased a line or only re-spelled an ellipsis;
+ * the fragment is what lets the next loosening be data-driven instead of a guess.
+ */
+export function dialogueDiff(original: string, repaired: string): string | null {
+  const before = splitDialogue(original)
+    .dialogue.map(normalizeDialogueLine)
+    .filter((line) => line.length > 0);
+  const after = splitDialogue(repaired)
+    .dialogue.map(normalizeDialogueLine)
+    .filter((line) => line.length > 0);
+  if (before.length !== after.length) return `(${before.length} lines → ${after.length})`;
+  const index = before.findIndex((line, at) => line !== after[at]);
+  if (index === -1) return null;
+  const clip = (line: string): string =>
+    line.length > 80 ? `${line.slice(0, 80)}…` : line;
+  return `("${clip(before[index])}" → "${clip(after[index])}")`;
 }
 
 const STOP_WORDS: Record<string, true> = Object.fromEntries(

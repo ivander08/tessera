@@ -4,6 +4,7 @@ import { loadSceneSetup } from '../scene';
 import { addProseAlternative } from '../messages';
 import {
   detectViolations,
+  dialogueDiff,
   hasMessageLine,
   openerShapeLines,
   preservesDialogue,
@@ -397,7 +398,10 @@ export async function repairReply(
     throw new Error('the repair expanded the reply too far to be a correction');
   }
   if (!preservesDialogue(target.content, repaired)) {
-    throw new Error('the repair changed the dialogue; it was not applied');
+    const diff = dialogueDiff(target.content, repaired);
+    throw new Error(
+      `the repair changed the dialogue${diff ? ` ${diff}` : ''}; it was not applied`,
+    );
   }
 
   const after = detectViolations(repaired, {

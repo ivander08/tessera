@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   detectViolations,
+  dialogueDiff,
   dialogueShare,
   firstSentence,
   learnFromEdit,
@@ -310,6 +311,27 @@ describe('preservesDialogue', () => {
     const before = '"You asked." "Say it."';
     const after = '"You asked. Say it."';
     expect(preservesDialogue(before, after)).toBe(false);
+  });
+
+  test('accepts glyph noise the repair model cannot help emitting', () => {
+    // A small model normalizes punctuation spellings while rewriting narration;
+    // rejecting the whole repair for that is what made the gate fire constantly.
+    expect(preservesDialogue('"...Wait for me."', '"\u2026Wait for me."')).toBe(true);
+    expect(preservesDialogue('"Wait . . . for me."', '"Wait … for me."')).toBe(true);
+    expect(preservesDialogue('"Don\u2019t go."', '"Don\'t go."')).toBe(true);
+    expect(preservesDialogue('"Hold on--please."', '"Hold on\u2014please."')).toBe(true);
+  });
+
+  test('still rejects changed words, case, and order', () => {
+    expect(preservesDialogue('"Wait for me."', '"Wait for her."')).toBe(false);
+    expect(preservesDialogue('"wait for me."', '"Wait for me."')).toBe(false);
+    expect(preservesDialogue('"One." "Two."', '"Two." "One."')).toBe(false);
+  });
+
+  test('dialogueDiff names the first change, or null when preserved', () => {
+    expect(dialogueDiff('"Same here."', '"Same here."')).toBeNull();
+    expect(dialogueDiff('"One." "Two."', '"One."')).toBe('(2 lines → 1)');
+    expect(dialogueDiff('"You asked."', '"You told."')).toBe('("You asked." → "You told.")');
   });
 });
 
