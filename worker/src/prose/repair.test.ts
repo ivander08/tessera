@@ -8,6 +8,7 @@ import { claimProse, failStaleProse, pendingProse, setProseStatus, SWEEP_AFTER_M
 import { proseStatusRoute } from '../api/prose';
 import { listMessages } from '../api/chat';
 import { DEFAULT_CRAFT, DEFAULT_SCENE_SETUP, type Craft } from '../../../src/lib/scene/setup';
+import type { GuardViolation } from '../../../src/lib/prose/guard';
 
 /**
  * The repair pass, end to end against the real migrations and a stubbed provider.
@@ -310,7 +311,7 @@ describe('inspectReply and the status lock', () => {
     const after = (await (await listMessages(env, chatId, url)).json()) as {
       messages: Array<{
         id: string;
-        prose?: { status: string; count: number; violations?: Array<{ detail: string }> };
+        prose?: { status: string; count: number; violations?: GuardViolation[] };
       }>;
     };
     // Details ride along: a flag-only finding ("58% dialogue…") explains itself in
