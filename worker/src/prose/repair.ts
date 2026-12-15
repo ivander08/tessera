@@ -5,6 +5,7 @@ import { addProseAlternative } from '../messages';
 import {
   detectViolations,
   hasMessageLine,
+  openerShapeLines,
   preservesDialogue,
   type GuardViolation,
 } from '../../../src/lib/prose/guard';
@@ -39,11 +40,27 @@ function paragraphCeiling(value: Craft['responseLength']): number | null {
  */
 const DIALOGUE_SHARE_CEILING: Record<Craft['dialogueFrequency'], number | null> = {
   off: null,
-  silent: 0.15,
-  sparse: 0.35,
+  // The quiet frequencies are governed by spoken-line count instead: a share
+  // ceiling lets long narration dilute three speeches into a "silent" reply.
+  silent: null,
+  sparse: null,
   balanced: 0.65,
   often: 0.85,
   talkative: 0.95,
+};
+
+/**
+ * Whole-response spoken-line ceilings for the quiet frequencies: silent allows
+ * one quoted line in the entire reply, sparse three. Phone-text lines never
+ * count — they are transcript format, not speech (see `DialogueSplit.speech`).
+ */
+const DIALOGUE_LINE_CEILING: Record<Craft['dialogueFrequency'], number | null> = {
+  off: null,
+  silent: 1,
+  sparse: 3,
+  balanced: null,
+  often: null,
+  talkative: null,
 };
 
 export interface RepairOptions {
@@ -93,6 +110,8 @@ export interface Inspection {
   setup: SceneSetup;
   target: TargetRow;
   previous: string[];
+  /** Up to eight preceding replies for opening-shape rates; `previous` is the first three. */
+  shapeHistory: string[];
   violations: GuardViolation[];
 }
 
@@ -116,20 +135,23 @@ export async function inspectReply(
   const { results: previousRows } = await env.DB.prepare(
     `SELECT content FROM messages
       WHERE chat_id = ? AND role = 'assistant' AND deleted = 0 AND active = 1 AND seq < ?
-      ORDER BY seq DESC LIMIT 3`,
+      ORDER BY seq DESC LIMIT 8`,
   )
     .bind(chatId, target.seq)
     .all<{ content: string }>();
-  const previous = previousRows.map((row) => row.content);
+  const shapeHistory = previousRows.map((row) => row.content);
+  const previous = shapeHistory.slice(0, 3);
 
   const violations = detectViolations(target.content, {
     bans: setup.proseBans,
     previous,
+    shapeHistory,
     maxParagraphs: paragraphCeiling(setup.craft.responseLength),
     dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
+    dialogueLinesMax: DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
   });
 
-  return { setup, target, previous, violations };
+  return { setup, target, previous, shapeHistory, violations };
 }
 
 /** Whether the reply still holds the text the inspection was made against. */
@@ -168,7 +190,18 @@ function voiceOf(postHistory: string, sample: string): string {
 }
 
 function systemPrompt(voice: string, violations: GuardViolation[], polish: boolean): string {
-  const list = violations.map((violation) => `- ${violation.detail}`).join('\n');
+  // Flag-only kinds are never listed: the contract below forbids editing quoted lines,
+  // and handing the model a dialogue finding next to that rule only teaches it to break
+  // one of the two. The verifier still counts them; they simply persist as flagged.
+  const list = violations
+    .filter(
+      (violation) =>
+        violation.kind !== 'dialogueShare' &&
+        violation.kind !== 'dialogueOpener' &&
+        violation.kind !== 'dialogueLines',
+    )
+    .map((violation) => `- ${violation.detail}`)
+    .join('\n');
   const problem = polish
     ? `The reader marked this reply as flat. No specific tic was named: make the narration more concrete, more specific, and more clearly in this voice without changing what happens.`
     : `The detector found these problems in the reply:\n${list}`;
@@ -190,6 +223,7 @@ Rules:
   }
 - Preserve every markdown emphasis span and every paragraph break. Do not flatten a styled paragraph into plain text.
 - Do not open on the previous reply's opening. Vary the first sentence.
+- When a finding names an opening shape, change the shape itself — open on the character acting, on dialogue, on a sensation, on a consequence mid-sentence — not different words in the same shape. The same goes inside the reply: do not re-open paragraph after paragraph with "The …".
 - Keep the paragraph count within one of the original unless a violation is the paragraph count itself.
 - Output only the corrected reply. No preamble, no notes, no code fence, no explanation.`;
 }
@@ -288,9 +322,15 @@ export async function repairReply(
     return { violations, discarded: true };
   }
 
-  // Dialogue balance is flagged, never rewritten: the repair's contract preserves every
-  // quoted line exactly, so a dialogue-only finding has nothing a rewrite may touch.
-  const fixable = violations.filter((violation) => violation.kind !== 'dialogueShare');
+  // Dialogue balance and ellipsis-led speech are flagged, never rewritten: the repair's
+  // contract preserves every quoted line exactly, so a dialogue-only finding has
+  // nothing a rewrite may touch.
+  const fixable = violations.filter(
+    (violation) =>
+      violation.kind !== 'dialogueShare' &&
+      violation.kind !== 'dialogueOpener' &&
+      violation.kind !== 'dialogueLines',
+  );
   if (fixable.length === 0 && !polish) return { violations, noFixable: true };
 
   const ceiling = paragraphCeiling(setup.craft.responseLength);
@@ -313,8 +353,11 @@ export async function repairReply(
       .first<{ preset_id: string | null }>();
     const settings = await loadEffectiveSettings(env, chat?.preset_id ?? null);
     const voice = voiceOf(settings.presetPostHistory, setup.proseSample);
+    const shapeLines = openerShapeLines(inspected.shapeHistory);
     const user = `Previous reply, for voice and to avoid its opening:\n${
       previous[0]?.trim().slice(0, 1600) ?? '(none)'
+    }${
+      shapeLines.length > 0 ? `\n\nRecent opening shapes:\n${shapeLines.join('\n')}` : ''
     }\n\nReply to correct:\n${target.content}`;
 
     const result = await complete(env, {
@@ -355,8 +398,10 @@ export async function repairReply(
   const after = detectViolations(repaired, {
     bans: setup.proseBans,
     previous,
+    shapeHistory: inspected.shapeHistory,
     maxParagraphs: paragraphCeiling(setup.craft.responseLength),
     dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
+    dialogueLinesMax: DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
   });
   if (polish) {
     // There was nothing to fix, so there is no violation count to improve. The only

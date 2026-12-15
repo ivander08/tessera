@@ -809,13 +809,13 @@ export const DIALOGUE_FREQUENCY_OPTIONS: Array<{
     value: 'silent',
     label: 'Silent',
     description:
-      'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. Aim for 0-10% dialogue. At most two quoted lines per reply; many replies should have none.',
+      'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. At most one quoted line in the entire reply; many replies should have none.',
   },
   {
     value: 'sparse',
     label: 'Sparse',
     description:
-      'A few exchanged lines per conversation, with narration doing the primary work between them. Aim for 20-30% dialogue. A few quoted lines at most per reply.',
+      'A few exchanged lines per conversation, with narration doing the primary work between them. At most three quoted lines in the entire reply.',
   },
   {
     value: 'balanced',

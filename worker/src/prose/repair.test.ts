@@ -308,9 +308,18 @@ describe('inspectReply and the status lock', () => {
     ]);
 
     const after = (await (await listMessages(env, chatId, url)).json()) as {
-      messages: Array<{ id: string; prose?: { status: string; count: number } }>;
+      messages: Array<{
+        id: string;
+        prose?: { status: string; count: number; violations?: Array<{ detail: string }> };
+      }>;
     };
-    expect(after.messages[0].prose).toEqual({ status: 'issues', count: 1 });
+    // Details ride along: a flag-only finding ("58% dialogue…") explains itself in
+    // the transcript note, where before there was only the count.
+    expect(after.messages[0].prose).toEqual({
+      status: 'issues',
+      count: 1,
+      violations: [{ kind: 'banned', detail: 'stocked beat: "jaw works"', snippet: 'jaw works' }],
+    });
   });
 });
 
@@ -698,17 +707,89 @@ describe('repairReply', () => {
 describe('dialogueShare', () => {
   const speech = '"We should leave before the tide turns and the road floods behind us." ';
 
-  test('a silent chat flags a talky reply by share, not by count', async () => {
+  test('a silent chat flags a talky reply by spoken-line count, not share', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
     useSetup(db, chatId, 'auto', 5, 'silent');
-    // 156 spoken words against 3 narrated ones: 98% dialogue in two paragraphs.
+    // Twelve quoted lines in one reply: a share ceiling can be diluted by long
+    // narration until three speeches pass as "silent"; a whole-response line
+    // count cannot. Silent allows one.
     const messageId = seedMessage(db, chatId, 'm20', `She looks up.\n\n${speech.repeat(12).trim()}`);
 
     const inspection = await inspectReply(env, chatId, messageId);
-    const share = inspection.violations.find((violation) => violation.kind === 'dialogueShare');
-    expect(share?.detail).toBe('98% dialogue against a ceiling of 15%');
+    const lines = inspection.violations.find((violation) => violation.kind === 'dialogueLines');
+    expect(lines?.detail).toBe('12 spoken lines in one reply against a ceiling of 1');
+    expect(
+      inspection.violations.some((violation) => violation.kind === 'dialogueShare'),
+    ).toBe(false);
     expect(inspection.violations.some((violation) => violation.kind === 'length')).toBe(false);
+  });
+
+  test('inspect flags an opening-shape habit from the seeded history', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often');
+    seedMessage(db, chatId, 'm23a', 'The cushion stays put. "Fine."');
+    seedMessage(db, chatId, 'm23b', 'The tap squeaks off. "Fine."');
+    seedMessage(db, chatId, 'm23c', 'The chopsticks point down. "Fine."');
+    seedMessage(db, chatId, 'm23d', 'The kettle ticks on. "Fine."');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm23e',
+      'The glass sweats in her hand. "Fine." She waits.',
+    );
+
+    const inspection = await inspectReply(env, chatId, messageId);
+    const shape = inspection.violations.find((violation) => violation.kind === 'openerShape');
+    expect(shape?.detail).toBe('opens with "The …" like 4 of the last 4 replies');
+  });
+
+  test('a shape-only repair re-opens the reply in a different shape', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'auto', 5, 'often');
+    seedMessage(db, chatId, 'm24a', 'The cushion stays put. "Fine."');
+    seedMessage(db, chatId, 'm24b', 'The tap squeaks off. "Fine."');
+    seedMessage(db, chatId, 'm24c', 'The chopsticks point down. "Fine."');
+    seedMessage(db, chatId, 'm24d', 'The kettle ticks on. "Fine."');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm24e',
+      'The glass sweats in her hand. "Fine." She waits.',
+    );
+    const inspection = await inspectReply(env, chatId, messageId);
+    expect(inspection.violations.some((violation) => violation.kind === 'openerShape')).toBe(true);
+
+    await withReply('She sets the glass down. "Fine." She waits by the sink.', async (sent) => {
+      const result = await repairReply(env, chatId, messageId, { activate: false }, inspection);
+      expect(sent).toHaveLength(1);
+      expect(result.id).toBeString();
+    });
+  });
+
+  test('ellipsis-led speech is flagged as issues without spending a call', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'auto', 5, 'silent');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm25',
+      'She shrugs. "...Fine, we leave." The rain ticks. "...Now, please." She turns away.',
+    );
+    const inspection = await inspectReply(env, chatId, messageId);
+    expect(
+      inspection.violations.some((violation) => violation.kind === 'dialogueOpener'),
+    ).toBe(true);
+    await setProseStatus(env, messageId, 'queued', inspection.violations);
+
+    await withReply('unused', async (sent) => {
+      await maybeGuardProse(env, chatId, messageId, inspection);
+      expect(sent).toHaveLength(0);
+    });
+    expect(statusOf(db, messageId)).toBe('issues');
   });
 
   test('auto records dialogue-only findings as issues without spending a call', async () => {

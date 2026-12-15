@@ -315,6 +315,9 @@ const STAGNATION = `<craft_motion>
 Something changes by the end of every turn. If nothing has, introduce a complication.
 Do not reuse a gesture, phrasing, injury, or detail the last few turns already used,
 and do not open a turn in the previous turn's shape.
+Rotate opening shapes: do not open reply after reply with "The …", and do not open
+paragraph after paragraph the same way inside one reply. Start spoken lines with a
+word, not an ellipsis.
 Flip the modality: if the previous beat was internal, this one is external; if it was
 dialogue-led, this one leads with sensation or the physical.
 </craft_motion>`;
@@ -611,9 +614,9 @@ const PROFANITY_LINE: Record<Craft['profanity'], string> = {
 const DIALOGUE_FREQUENCY_LINE: Record<Craft['dialogueFrequency'], string> = {
   off: '',
   silent:
-    'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. Aim for 0-10% dialogue. At most two quoted lines per reply; many replies should have none.',
+    'Dialogue is rare: scenes are carried by action, observation, and interiority; characters speak only when speech is the only option. At most one quoted line in the entire reply; many replies should have none.',
   sparse:
-    'A few exchanged lines per conversation, with narration doing the primary work between them. Aim for 20-30% dialogue. A few quoted lines at most per reply.',
+    'A few exchanged lines per conversation, with narration doing the primary work between them. At most three quoted lines in the entire reply.',
   balanced: 'Conversations run to natural length: roughly half dialogue, half narration.',
   often:
     'Speech leads: most scenes are built around conversation, with narration as connective tissue. Aim for 70% dialogue.',

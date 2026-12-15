@@ -4,6 +4,8 @@ import {
   dialogueShare,
   firstSentence,
   learnFromEdit,
+  openerShape,
+  openerShapeLines,
   preservesDialogue,
   recentPhrases,
   splitDialogue,
@@ -157,13 +159,137 @@ describe('dialogueShare', () => {
     ).toBe(false);
   });
 
-  test('counts phone-message lines as dialogue', () => {
+  test('does not count phone-message lines as dialogue', () => {
+    // Phone texts are transcript format on their own lines, not speech the
+    // frequency setting governs — neither share nor line count may see them.
     const reply = `She stares at the phone.\n\n**syd**: ${'wait for me outside the gate '.repeat(24).trim()}`;
+    expect(dialogueShare(reply)).toBeNull();
+    const found = detectViolations(reply, { dialogueMax: 0.15, dialogueLinesMax: 1 });
+    expect(found.some((entry) => entry.kind === 'dialogueShare')).toBe(false);
+    expect(found.some((entry) => entry.kind === 'dialogueLines')).toBe(false);
+    expect(splitDialogue(reply).speech).toEqual([]);
+    expect(splitDialogue(reply).dialogue).toHaveLength(1);
+  });
+});
+
+describe('dialogueLines', () => {
+  test('flags a whole reply over its spoken-line ceiling', () => {
+    const reply = 'She shrugs. "Fine." The rain ticks. "We leave." She turns away.';
+    const found = detectViolations(reply, { dialogueLinesMax: 1 }).find(
+      (entry) => entry.kind === 'dialogueLines',
+    );
+    expect(found?.detail).toBe('2 spoken lines in one reply against a ceiling of 1');
     expect(
-      detectViolations(reply, { dialogueMax: 0.15 }).some(
-        (entry) => entry.kind === 'dialogueShare',
+      detectViolations(reply, { dialogueLinesMax: 2 }).some(
+        (entry) => entry.kind === 'dialogueLines',
       ),
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  test('accepts a reply at the ceiling', () => {
+    const reply = 'She shrugs. "Fine." The rain ticks against the window.';
+    expect(
+      detectViolations(reply, { dialogueLinesMax: 1 }).some(
+        (entry) => entry.kind === 'dialogueLines',
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('openerShape', () => {
+  test('classifies the shapes worth naming', () => {
+    expect(openerShape('The cushion stays pressed over his face.')).toBe('the-noun');
+    expect(openerShape('"...Okay." She waits.')).toBe('ellipsis-dialogue');
+    expect(openerShape('"\u2026Okay." She waits.')).toBe('ellipsis-dialogue');
+    expect(openerShape('"Fine." She leaves.')).toBe('dialogue');
+    expect(openerShape('She sets the mug down.')).toBe('other');
+    expect(openerShape('**syd**: wait for me')).toBe('dialogue');
+  });
+
+  test('flags a "The …" opener when recent replies keep opening that way', () => {
+    const previous = [
+      'The cushion stays put. "Fine."',
+      'The tap squeaks off. "Fine."',
+      'The chopsticks point down. "Fine."',
+      'The kettle ticks on. "Fine."',
+      'She stacks the bowls. "Fine."',
+      '"Fine." She shrugs.',
+      'Outside, rain. "Fine."',
+      'Her hands shake. "Fine."',
+    ];
+    const reply = 'The glass sweats in her hand. "Fine." She waits.';
+    const found = detectViolations(reply, { shapeHistory: previous }).find(
+      (entry) => entry.kind === 'openerShape',
+    );
+    expect(found?.detail).toBe('opens with "The …" like 4 of the last 8 replies');
+  });
+
+  test('does not flag an occasional "The …" opener', () => {
+    const previous = [
+      'The cushion stays put. "Fine."',
+      'She stacks the bowls. "Fine."',
+      '"Fine." She shrugs.',
+      'Outside, rain. "Fine."',
+    ];
+    const reply = 'The glass sweats in her hand. "Fine." She waits.';
+    expect(
+      detectViolations(reply, { shapeHistory: previous }).some(
+        (entry) => entry.kind === 'openerShape',
+      ),
+    ).toBe(false);
+    // And with no history at all there is nothing to judge against.
+    expect(detectViolations(reply).some((entry) => entry.kind === 'openerShape')).toBe(false);
+  });
+
+  test('flags a reply whose paragraphs keep opening with "The …"', () => {
+    const reply = [
+      'The room smells of rain.',
+      'The window ticks as it cools.',
+      'She waits by the door.',
+      'The kettle has gone quiet.',
+    ].join('\n\n');
+    const found = detectViolations(reply).find((entry) => entry.kind === 'openerShape');
+    expect(found?.detail).toBe('opens 3 of 4 paragraphs with "The …"');
+  });
+
+  test('flags ellipsis-led speech, by dominance and within the reply', () => {
+    const within = 'She shrugs. "...Fine, we leave." The rain ticks. "...Now, please." She turns.';
+    expect(
+      detectViolations(within).find((entry) => entry.kind === 'dialogueOpener')?.detail,
+    ).toBe('2 spoken lines open with an ellipsis');
+
+    const previous = [
+      '"...Okay." She waits.',
+      '"\u2026Fine." He shrugs.',
+      'She stacks bowls.',
+      'Outside, rain falls.',
+    ];
+    const reply = '"...Right." She looks up.';
+    expect(
+      detectViolations(reply, { shapeHistory: previous }).find(
+        (entry) => entry.kind === 'dialogueOpener',
+      )?.detail,
+    ).toBe('opens speech with an ellipsis, like 2 of the last 4 replies');
+  });
+
+  test('phone-text ellipsis lines are not speech openings', () => {
+    const reply = 'She stares at the phone.\n\n**syd**: ...wait for me\n**syd**: ...please hurry';
+    expect(
+      detectViolations(reply).some((entry) => entry.kind === 'dialogueOpener'),
+    ).toBe(false);
+  });
+
+  test('shape lines name a dominant habit for the narrator tail', () => {
+    const previous = [
+      'The cushion stays put.',
+      'The tap squeaks off.',
+      'The chopsticks point down.',
+      '"...Okay."',
+    ];
+    const lines = openerShapeLines(previous);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('3 of the last 4 replies opened with "The …"');
+    expect(openerShapeLines(previous.slice(0, 2))).toEqual([]);
   });
 });
 
@@ -188,14 +314,16 @@ describe('preservesDialogue', () => {
 });
 
 describe('recentPhrases', () => {
-  test('keeps the opening shapes and skips dialogue openings', () => {
+  test('keeps the opening shapes, dialogue openings included', () => {
+    // A habit of opening speech with an ellipsis is invisible if the list
+    // only ever shows narration sentences.
     expect(
       recentPhrases([
         'She sets the mug down. Then she leaves.',
         '"Fine." She leaves.',
         'He waits by the door. The kettle ticks.',
       ]),
-    ).toEqual(['She sets the mug down.', 'He waits by the door.']);
+    ).toEqual(['She sets the mug down.', '"Fine."', 'He waits by the door.']);
   });
 });
 

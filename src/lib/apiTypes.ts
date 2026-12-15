@@ -1,5 +1,6 @@
 /** Shared row shapes returned by the Worker. */
 
+import type { GuardViolation } from './prose/guard';
 import type { WorldState } from './state/schema';
 
 export interface CharacterSummary {
@@ -45,6 +46,13 @@ export interface MessageProse {
   count: number;
   /** Why the last repair failed. Present only for `failed`. */
   error?: string | null;
+  /**
+   * What the detector found, in the panel's words. This is the only place a
+   * flag-only finding ("58% dialogue against a ceiling of 15%") can explain
+   * itself: the note under the reply renders it, where before there was only a
+   * badge count with nothing behind it.
+   */
+  violations?: GuardViolation[];
 }
 
 export interface MessageRow {

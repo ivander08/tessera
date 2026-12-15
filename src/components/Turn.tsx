@@ -367,6 +367,18 @@ function ProseNote({
     );
   }
 
+  if (prose.status === 'issues') {
+    // Flag-only findings — dialogue balance, ellipsis-led speech — are never rewritten,
+    // so the note itself is the whole surface: it has to say what was found, or the
+    // badge count is a number with nothing behind it.
+    const details = (prose.violations ?? []).map((violation) => violation.detail);
+    return (
+      <p className="turn-prose">
+        Flagged · {details.length > 0 ? details.join(' · ') : issues}
+      </p>
+    );
+  }
+
   if (prose.status === 'failed') {
     const reason = prose.error ? ` — ${prose.error.replace(/\.$/, '')}` : '';
     return (

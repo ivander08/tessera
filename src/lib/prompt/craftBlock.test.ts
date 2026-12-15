@@ -255,10 +255,10 @@ describe('renderCraftBlock', () => {
     // Percentages are uncountable mid-reply; a line count is checkable while writing.
     // The panel shows these same sentences — see DIALOGUE_FREQUENCY_OPTIONS.
     expect(renderCraftDialogue({ ...DEFAULT_CRAFT, dialogueFrequency: 'silent' })).toContain(
-      'At most two quoted lines per reply; many replies should have none.',
+      'At most one quoted line in the entire reply; many replies should have none.',
     );
     expect(renderCraftDialogue({ ...DEFAULT_CRAFT, dialogueFrequency: 'sparse' })).toContain(
-      'A few quoted lines at most per reply.',
+      'At most three quoted lines in the entire reply.',
     );
   });
 

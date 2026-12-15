@@ -97,6 +97,7 @@ export async function listMessages(env: Env, chatId: string, url: URL): Promise<
             prose: {
               status: guard.status,
               count: guard.violations.length,
+              violations: guard.violations,
               ...(guard.error ? { error: guard.error } : {}),
             },
           }

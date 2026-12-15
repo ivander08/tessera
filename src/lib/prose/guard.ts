@@ -7,12 +7,22 @@
  * The checks are deliberately narrow. This is not a prose critic — a model judging prose
  * is the thing that failed in the first place. It catches the failures that are cheap to
  * see and were measured in a real chat: the stocked body beat, a reply that opens on the
- * previous reply's sentence, a narration sentence that chains three "and" clauses, and a
- * reply that ran past its own length setting, and a reply that talks past its dialogue
- * setting. Anything subtler is left to the reader.
+ * previous reply's sentence, a narration sentence that chains three "and" clauses, a
+ * reply that ran past its own length setting, a reply that talks past its dialogue
+ * setting, and replies that keep opening in the same shape — "The …" narration or
+ * ellipsis-led speech. Anything subtler is left to the reader.
  */
 
-export type GuardKind = 'banned' | 'opening' | 'andChain' | 'repetition' | 'length' | 'dialogueShare';
+export type GuardKind =
+  | 'banned'
+  | 'opening'
+  | 'andChain'
+  | 'repetition'
+  | 'length'
+  | 'dialogueShare'
+  | 'openerShape'
+  | 'dialogueOpener'
+  | 'dialogueLines';
 
 export interface GuardViolation {
   kind: GuardKind;
@@ -28,6 +38,12 @@ export interface GuardOptions {
   /** The preceding assistant replies, newest first. Used for opening repetition. */
   previous?: string[];
   /**
+   * More preceding assistant replies, newest first, for opening-shape dominance.
+   * Defaults to `previous` when absent. Eight is enough to see a habit without
+   * punishing a chat's opening turns, which have almost no history to judge against.
+   */
+  shapeHistory?: string[];
+  /**
    * Paragraph ceiling for the chat's length setting. `null` means no ceiling.
    * Deliberately slack: the setting says five paragraphs, a compliant six is not a bug.
    */
@@ -38,6 +54,14 @@ export interface GuardOptions {
    * twenty words is noise, not a finding.
    */
   dialogueMax?: number | null;
+  /**
+   * Spoken-line ceiling for the whole reply, for the quiet frequencies: silent
+   * allows one quoted line, sparse three. A count over the entire response —
+   * a percentage can be diluted by long narration until three speeches pass
+   * a "silent" ceiling. `null` means no line ceiling. Phone-text lines never
+   * count (see `DialogueSplit.speech`).
+   */
+  dialogueLinesMax?: number | null;
 }
 
 /**
@@ -72,6 +96,13 @@ export interface DialogueSplit {
   narration: string;
   /** Every quoted line and `**name**:` message, in order. */
   dialogue: string[];
+  /**
+   * Quoted speech and backticked lines only — what the dialogue-frequency
+   * setting governs. `**name**:` phone-text lines are transcript format, not
+   * speech: each sits on its own line, they are not paragraphs, and they do
+   * not count as dialogue for share or line-count purposes.
+   */
+  speech: string[];
 }
 
 /**
@@ -83,6 +114,7 @@ export interface DialogueSplit {
  */
 export function splitDialogue(content: string): DialogueSplit {
   const dialogue: string[] = [];
+  const speech: string[] = [];
   let narration = '';
   let i = 0;
 
@@ -94,6 +126,7 @@ export function splitDialogue(content: string): DialogueSplit {
       while (j < content.length && content[j] !== close) j += 1;
       if (j < content.length) {
         dialogue.push(content.slice(i + 1, j));
+        speech.push(content.slice(i + 1, j));
         narration += ' '.repeat(j - i + 1);
         i = j + 1;
         continue;
@@ -103,6 +136,7 @@ export function splitDialogue(content: string): DialogueSplit {
       const j = content.indexOf('`', i + 1);
       if (j !== -1) {
         dialogue.push(content.slice(i + 1, j));
+        speech.push(content.slice(i + 1, j));
         narration += ' '.repeat(j - i + 1);
         i = j + 1;
         continue;
@@ -122,7 +156,7 @@ export function splitDialogue(content: string): DialogueSplit {
     return line;
   });
 
-  return { narration: masked.join('\n'), dialogue };
+  return { narration: masked.join('\n'), dialogue, speech };
 }
 
 /** The first sentence, or `''` when the reply opens on dialogue or a thought. */
@@ -144,17 +178,91 @@ export function firstSentence(text: string): string {
 }
 
 
+/** How many preceding replies the opening-shape checks judge against. */
+const OPENER_HISTORY_LIMIT = 8;
+/** "The …" openers in that history before a new one counts as the habit, not a coincidence. */
+const THE_NOUN_HISTORY_MIN = 3;
+/** Ellipsis-led speech openers in that history before the habit counts as established. */
+const ELLIPSIS_HISTORY_MIN = 2;
+
+/**
+ * The shape a reply or paragraph opens with, whatever the words are.
+ *
+ * Only two shapes are worth naming — narration opening on "The <noun>" ("The
+ * cushion stays…", "The tap squeaks off.") and speech opening on an ellipsis ("…Okay.") —
+ * plus plain dialogue. Everything else is 'other'. The detector judges shapes against
+ * RATES over recent replies, never against a single instance: one "The kettle ticks"
+ * opener is prose, five in eight replies is a rut.
+ */
+export type OpenerShape = 'the-noun' | 'ellipsis-dialogue' | 'dialogue' | 'other';
+
+export function openerShape(text: string): OpenerShape {
+  const trimmed = text.trimStart();
+  if (trimmed.length === 0) return 'other';
+  const first = trimmed[0];
+  if (first === '"' || first === '\u201c') {
+    return /^\s*(?:\.\.\.|\u2026)/.test(trimmed.slice(1, 9)) ? 'ellipsis-dialogue' : 'dialogue';
+  }
+  if (trimmed.startsWith('**')) return 'dialogue';
+  if (first === '*') return 'other';
+  const words = trimmed.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  if (words[0] === 'the' && words.length >= 3) return 'the-noun';
+  return 'other';
+}
+
+/**
+ * One-line steer lines naming a dominant opening shape in recent replies, for the
+ * narrator's tail. `[]` when no shape dominates — or before there is enough history
+ * to call anything a habit.
+ */
+export function openerShapeLines(
+  previous: string[],
+  limit: number = OPENER_HISTORY_LIMIT,
+): string[] {
+  const shapes = previous.slice(0, limit).map(openerShape);
+  if (shapes.length < 4) return [];
+  const lines: string[] = [];
+  const theCount = shapes.filter((shape) => shape === 'the-noun').length;
+  if (theCount >= THE_NOUN_HISTORY_MIN) {
+    lines.push(
+      `${theCount} of the last ${shapes.length} replies opened with "The …" — open this reply in a different shape: the character acting, dialogue, a sensation, or a consequence mid-sentence.`,
+    );
+  }
+  const ellipsisCount = shapes.filter((shape) => shape === 'ellipsis-dialogue').length;
+  if (ellipsisCount >= ELLIPSIS_HISTORY_MIN) {
+    lines.push(
+      `${ellipsisCount} of the last ${shapes.length} replies opened speech with an ellipsis — start spoken lines with a word, not "…".`,
+    );
+  }
+  return lines;
+}
+
+/** The opening of one reply, dialogue included, first quoted line and all. */
+function openerText(text: string): string {
+  const trimmed = text.trimStart();
+  if (trimmed[0] === '"' || trimmed[0] === '\u201c') {
+    const close = trimmed.indexOf('"', 1);
+    const smartClose = trimmed.indexOf('\u201d', 1);
+    const end = [close, smartClose].filter((at) => at > 0).sort()[0];
+    const line = end ? trimmed.slice(0, end + 1) : trimmed.split('\n')[0];
+    return line.replace(/\s+/g, ' ').trim();
+  }
+  return firstSentence(text).replace(/\s+/g, ' ').trim();
+}
+
 /**
  * The opening shape of the last few replies, for the narrator's tail.
  *
  * The craft block already says "never open two replies the same way"; this is the same rule
- * with the actual openings attached. A model that sees its three previous first sentences
- * has a concrete shape to avoid, which is stronger than an adjective.
+ * with the actual openings attached. A model that sees its previous first sentences has a
+ * concrete shape to avoid, which is stronger than an adjective. Dialogue-led openings are
+ * included: a habit of opening speech with an ellipsis is invisible if the list only ever
+ * shows narration sentences.
  */
 export function recentPhrases(previous: string[], limit = 3): string[] {
   return previous
     .slice(0, limit)
-    .map((reply) => firstSentence(reply).replace(/\s+/g, ' ').trim())
+    .map(openerText)
     .filter((line) => line.length > 0)
     .map((line) => (line.length > 180 ? `${line.slice(0, 180)}…` : line));
 }
@@ -167,13 +275,13 @@ export function recentPhrases(previous: string[], limit = 3): string[] {
 export const DIALOGUE_SHARE_MIN_WORDS = 120;
 
 /**
- * The share of a reply's words that are quoted speech or digital text, or null when
- * the reply is too short to judge. Phone-message lines count as dialogue — they are
- * one speaker's message, not narration.
+ * The share of a reply's words that are quoted speech, or null when the reply is
+ * too short to judge. Phone-message lines are excluded: they are transcript
+ * format on their own lines, not speech the frequency setting governs.
  */
 export function dialogueShare(content: string): number | null {
-  const { narration, dialogue } = splitDialogue(content);
-  const spoken = dialogue.join(' ').toLowerCase().match(/[a-z0-9']+/g)?.length ?? 0;
+  const { narration, speech } = splitDialogue(content);
+  const spoken = speech.join(' ').toLowerCase().match(/[a-z0-9']+/g)?.length ?? 0;
   const narrated = narration.toLowerCase().match(/[a-z0-9']+/g)?.length ?? 0;
   const total = spoken + narrated;
   if (total < DIALOGUE_SHARE_MIN_WORDS) return null;
@@ -197,7 +305,7 @@ function shingles(words: string[], size: number): string[] {
  */
 export function detectViolations(content: string, options: GuardOptions = {}): GuardViolation[] {
   const violations: GuardViolation[] = [];
-  const { narration } = splitDialogue(content);
+  const { narration, speech } = splitDialogue(content);
   const lowerNarration = narration.toLowerCase();
 
   const bans = [...BANNED_BEATS, ...(options.bans ?? [])]
@@ -261,6 +369,70 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
     }
   }
 
+  // Opening SHAPE against recent history. The verbatim checks above catch a repeated
+  // phrase; they cannot catch a repeated frame — "The cushion stays…", "The tap
+  // squeaks off.", "The chopsticks point…" share no 4-gram, yet the reader experiences
+  // one rut. Measured on a live chat: ~28 of the last ~40 replies opened "The <noun>",
+  // and ~10 opened speech with an ellipsis, while every repair chased phrases. So the
+  // shape is judged by rate over the last eight replies, and by paragraph dominance
+  // inside the reply itself. Ellipsis-led speech is flag-only: the repair contract
+  // preserves quoted lines exactly, so it cannot be rewritten away.
+  const shapeHistory = (options.shapeHistory ?? options.previous ?? []).slice(
+    0,
+    OPENER_HISTORY_LIMIT,
+  );
+  const priorShapes = shapeHistory.map(openerShape);
+  const myShape = openerShape(content);
+
+  if (myShape === 'the-noun' && priorShapes.length >= 4) {
+    const count = priorShapes.filter((shape) => shape === 'the-noun').length;
+    if (count >= THE_NOUN_HISTORY_MIN) {
+      violations.push({
+        kind: 'openerShape',
+        detail: `opens with "The …" like ${count} of the last ${priorShapes.length} replies`,
+        snippet: (firstSentence(content) || content.trim()).slice(0, 160),
+      });
+    }
+  }
+
+  const paragraphs = content
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph.length > 0 && !isMessageBlock(paragraph));
+  if (paragraphs.length >= 3) {
+    const theParagraphs = paragraphs.filter(
+      (paragraph) => openerShape(paragraph) === 'the-noun',
+    );
+    if (
+      theParagraphs.length >= 3 &&
+      theParagraphs.length / paragraphs.length >= 0.6
+    ) {
+      violations.push({
+        kind: 'openerShape',
+        detail: `opens ${theParagraphs.length} of ${paragraphs.length} paragraphs with "The …"`,
+        snippet: (firstSentence(theParagraphs[0]) || theParagraphs[0]).slice(0, 160),
+      });
+    }
+  }
+
+  const ellipsisLines = speech.filter((line) => /^\s*(?:\.\.\.|\u2026)/.test(line));
+  if (ellipsisLines.length >= 2) {
+    violations.push({
+      kind: 'dialogueOpener',
+      detail: `${ellipsisLines.length} spoken lines open with an ellipsis`,
+      snippet: ellipsisLines[0].slice(0, 160),
+    });
+  } else if (myShape === 'ellipsis-dialogue' && priorShapes.length >= 4) {
+    const count = priorShapes.filter((shape) => shape === 'ellipsis-dialogue').length;
+    if (count >= ELLIPSIS_HISTORY_MIN) {
+      violations.push({
+        kind: 'dialogueOpener',
+        detail: `opens speech with an ellipsis, like ${count} of the last ${priorShapes.length} replies`,
+        snippet: (ellipsisLines[0] ?? content.trim()).slice(0, 160),
+      });
+    }
+  }
+
   for (const sentence of narration
     .split(/(?<=[.!?])\s+|\n+/)
     .map((entry) => entry.trim())
@@ -305,6 +477,14 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
         snippet: `${percent}% dialogue`,
       });
     }
+  }
+
+  if (options.dialogueLinesMax != null && speech.length > options.dialogueLinesMax) {
+    violations.push({
+      kind: 'dialogueLines',
+      detail: `${speech.length} spoken lines in one reply against a ceiling of ${options.dialogueLinesMax}`,
+      snippet: speech[0].slice(0, 160),
+    });
   }
 
   return violations;

@@ -21,7 +21,7 @@ import {
   renderVocalisation,
 } from '../../src/lib/prompt/craftBlock';
 import { recall } from './memory/recall';
-import { recentPhrases } from '../../src/lib/prose/guard';
+import { openerShapeLines, recentPhrases } from '../../src/lib/prose/guard';
 import { isSuppressed, loadRules, ruleTerms } from './memory/rules';
 import { summaryDateSpan } from '../../src/lib/prompt/memoryBlock';
 import { loadStateForTurn } from './state/update';
@@ -809,7 +809,7 @@ export async function buildMemoryBlock(
          SELECT m.content FROM messages m JOIN path ON path.seq = m.seq
           WHERE m.chat_id = ?1 AND m.role = 'assistant' AND m.deleted = 0
             AND (?2 IS NULL OR m.seq < ?2)
-          ORDER BY m.seq DESC LIMIT 3`,
+          ORDER BY m.seq DESC LIMIT 8`,
       )
         .bind(chatId, beforeSeq)
         .all<{ content: string }>(),
@@ -826,7 +826,10 @@ export async function buildMemoryBlock(
     return renderMemoryBlock(
       {
         rules: rules.map((rule) => rule.text),
-        avoid: recentPhrases(recentReplies.results.map((row) => row.content)),
+        avoid: [
+          ...openerShapeLines(recentReplies.results.map((row) => row.content)),
+          ...recentPhrases(recentReplies.results.map((row) => row.content), 8),
+        ],
         summaries: visibleSummaries.map((row) => ({
           kind: 'summary' as const,
           refId: row.id,
