@@ -328,6 +328,21 @@ describe('preservesDialogue', () => {
     expect(preservesDialogue('"One." "Two."', '"Two." "One."')).toBe(false);
   });
 
+  test('accepts mechanical punctuation reflowing around the line', () => {
+    // The live case: the model turns "Absolutely not," into "Absolutely not."
+    // while restructuring narration, and the whole repair died for a comma.
+    expect(preservesDialogue('"Absolutely not,"', '"Absolutely not."')).toBe(true);
+    expect(preservesDialogue('"Wait, no."', '"Wait: no"')).toBe(true);
+    expect(preservesDialogue('"the\u2014 the details"', '"the \u2014 the details"')).toBe(true);
+    expect(preservesDialogue('"Hold on - please."', '"Hold on\u2014please."')).toBe(true);
+  });
+
+  test('still rejects tone-mark changes', () => {
+    expect(preservesDialogue('"Are you coming?"', '"Are you coming."')).toBe(false);
+    expect(preservesDialogue('"Stop!"', '"Stop."')).toBe(false);
+    expect(preservesDialogue('"Really?"', '"Really!"')).toBe(false);
+  });
+
   test('dialogueDiff names the first change, or null when preserved', () => {
     expect(dialogueDiff('"Same here."', '"Same here."')).toBeNull();
     expect(dialogueDiff('"One." "Two."', '"One."')).toBe('(2 lines → 1)');

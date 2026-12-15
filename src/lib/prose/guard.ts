@@ -512,20 +512,27 @@ export function hasMessageLine(paragraph: string): boolean {
 
 /**
  * One dialogue line with model glyph noise canonicalized: whitespace runs, ellipsis
- * spellings (`...`, `. . .`, `…`), quote-mark styles, and multi-character dashes all
- * collapse to one form each. Only consistency matters here, not beauty — both sides go
- * through the same function, so anything still different after this is a changed word,
- * changed order, or changed line count. Words, case, and punctuation stay strict: the
- * reader liked the dialogue, and silent edits to it are the one thing this feature must
- * not do.
+ * spellings (`...`, `. . .`, `…`), quote-mark styles, and dash spellings all collapse
+ * to one form each, and mechanical punctuation (`,.;:`) is dropped. Only consistency
+ * matters here, not beauty — both sides go through the same function, so anything
+ * still different after this is a changed word, changed order, or changed line count.
+ *
+ * The line is drawn at tone: `?` and `!` stay strict because turning a question into a
+ * statement is a real edit, while a comma reflowing into a period as the model
+ * restructures narration around the line is mechanics. Words, case, and the surviving
+ * marks stay strict — the reader liked the dialogue, and silent edits to it are the
+ * one thing this feature must not do.
  */
 export function normalizeDialogueLine(line: string): string {
   return line
     .replace(/\s+/g, ' ')
     .replace(/\.\s*\.\s*\.|\u2026/g, '\u2026')
+    .replace(/[,.;:]+/g, '')
     .replace(/[\u201c\u201d\u201e]/g, '"')
     .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
     .replace(/--|[\u2013]/g, '\u2014')
+    .replace(/\s+-\s+/g, '\u2014')
+    .replace(/\s*\u2014\s*/g, '\u2014')
     .replace(/^[\s"'\u201c\u201d]+|[\s"'\u201c\u201d]+$/g, '')
     .trim();
 }
@@ -558,18 +565,23 @@ export function preservesDialogue(original: string, repaired: string): boolean {
  * the fragment is what lets the next loosening be data-driven instead of a guess.
  */
 export function dialogueDiff(original: string, repaired: string): string | null {
-  const before = splitDialogue(original)
-    .dialogue.map(normalizeDialogueLine)
-    .filter((line) => line.length > 0);
-  const after = splitDialogue(repaired)
-    .dialogue.map(normalizeDialogueLine)
-    .filter((line) => line.length > 0);
+  const lines = (content: string): Array<{ raw: string; norm: string }> =>
+    splitDialogue(content)
+      .dialogue.map((line) => ({
+        raw: line.replace(/\s+/g, ' ').trim(),
+        norm: normalizeDialogueLine(line),
+      }))
+      .filter((entry) => entry.norm.length > 0);
+  const before = lines(original);
+  const after = lines(repaired);
   if (before.length !== after.length) return `(${before.length} lines → ${after.length})`;
-  const index = before.findIndex((line, at) => line !== after[at]);
+  const index = before.findIndex((entry, at) => entry.norm !== after[at].norm);
   if (index === -1) return null;
+  // Compared normalized, displayed raw: the reader should see what the model
+  // actually wrote, punctuation and all.
   const clip = (line: string): string =>
     line.length > 80 ? `${line.slice(0, 80)}…` : line;
-  return `("${clip(before[index])}" → "${clip(after[index])}")`;
+  return `("${clip(before[index].raw)}" → "${clip(after[index].raw)}")`;
 }
 
 const STOP_WORDS: Record<string, true> = Object.fromEntries(
