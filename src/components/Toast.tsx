@@ -25,7 +25,9 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
  *
  * Success auto-dismisses because it needs no acknowledgement. Failure persists because a
  * failed save is something the reader has to act on, and a message that vanishes before it
- * is read is worse than none.
+ * is read is worse than none. The exception is a failure the transcript already records —
+ * a prose repair that did not apply leaves its reason and a Retry under the reply, so its
+ * toast is a duplicate: those pass `{ persist: false }` and dismiss like a success, slower.
  */
 
 export type ToastKind = 'success' | 'failure';
@@ -34,19 +36,26 @@ interface ToastItem {
   id: number;
   kind: ToastKind;
   text: string;
+  persist: boolean;
 }
 
 interface ToastApi {
   /** Green, auto-dismisses. Use for every successful save. */
   success: (text: string) => void;
-  /** Red, stays until dismissed. Use for every failed save. */
-  failure: (text: string) => void;
+  /**
+   * Red. Use for every failed save. Stays until dismissed — unless the failure is
+   * already recorded on screen (a repair note under the reply), in which case pass
+   * `{ persist: false }` and it dismisses on its own, slower than a success.
+   */
+  failure: (text: string, options?: { persist?: boolean }) => void;
   dismiss: (id: number) => void;
 }
 
 /** A save loop must not stack toasts off the top of the screen; the oldest goes first. */
 const MAX_VISIBLE = 3;
 const SUCCESS_MS = 2500;
+/** A transient failure gets read time a success does not need, then gets out of the way. */
+const FAILURE_MS = 6000;
 
 const ToastContext = createContext<ToastApi | null>(null);
 
@@ -75,9 +84,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setLeaving((current) => new Set(current).add(id));
   }, []);
 
-  const push = useCallback((kind: ToastKind, text: string) => {
+  const push = useCallback((kind: ToastKind, text: string, persist: boolean) => {
     const id = nextId.current++;
-    setToasts((current) => [...current, { id, kind, text }]);
+    setToasts((current) => [...current, { id, kind, text, persist }]);
   }, []);
 
   // One reconciliation for three jobs: schedule a success's auto-dismiss, clear the timer
@@ -103,10 +112,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       }
     }
     for (const item of live) {
-      if (item.kind === 'success' && !timers.current.has(item.id)) {
+      if (timers.current.has(item.id)) continue;
+      if (item.kind === 'success') {
         timers.current.set(
           item.id,
           setTimeout(() => dismiss(item.id), SUCCESS_MS),
+        );
+      } else if (!item.persist) {
+        timers.current.set(
+          item.id,
+          setTimeout(() => dismiss(item.id), FAILURE_MS),
         );
       }
     }
@@ -130,8 +145,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<ToastApi>(
     () => ({
-      success: (text) => push('success', text),
-      failure: (text) => push('failure', text),
+      success: (text) => push('success', text, false),
+      failure: (text, options) => push('failure', text, options?.persist ?? true),
       dismiss,
     }),
     [push, dismiss],

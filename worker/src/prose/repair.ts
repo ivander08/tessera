@@ -63,6 +63,20 @@ const DIALOGUE_LINE_CEILING: Record<Craft['dialogueFrequency'], number | null> =
   talkative: null,
 };
 
+/**
+ * Whether a rewrite may touch a finding. Dialogue findings are flagged, never
+ * rewritten: the repair contract preserves every quoted line exactly, so they
+ * persist through every rewrite by design — and must never be counted as
+ * problems the repair failed to fix.
+ */
+function isRewritable(violation: GuardViolation): boolean {
+  return (
+    violation.kind !== 'dialogueShare' &&
+    violation.kind !== 'dialogueOpener' &&
+    violation.kind !== 'dialogueLines'
+  );
+}
+
 export interface RepairOptions {
   /** The button asks for the corrected version, so it becomes the visible one. */
   activate: boolean;
@@ -194,13 +208,12 @@ function systemPrompt(voice: string, violations: GuardViolation[], polish: boole
   // and handing the model a dialogue finding next to that rule only teaches it to break
   // one of the two. The verifier still counts them; they simply persist as flagged.
   const list = violations
-    .filter(
-      (violation) =>
-        violation.kind !== 'dialogueShare' &&
-        violation.kind !== 'dialogueOpener' &&
-        violation.kind !== 'dialogueLines',
+    .filter(isRewritable)
+    .map((violation) =>
+      violation.snippet
+        ? `- ${violation.detail} — in: "${violation.snippet.slice(0, 160)}"`
+        : `- ${violation.detail}`,
     )
-    .map((violation) => `- ${violation.detail}`)
     .join('\n');
   const problem = polish
     ? `The reader marked this reply as flat. No specific tic was named: make the narration more concrete, more specific, and more clearly in this voice without changing what happens.`
@@ -322,15 +335,7 @@ export async function repairReply(
     return { violations, discarded: true };
   }
 
-  // Dialogue balance and ellipsis-led speech are flagged, never rewritten: the repair's
-  // contract preserves every quoted line exactly, so a dialogue-only finding has
-  // nothing a rewrite may touch.
-  const fixable = violations.filter(
-    (violation) =>
-      violation.kind !== 'dialogueShare' &&
-      violation.kind !== 'dialogueOpener' &&
-      violation.kind !== 'dialogueLines',
-  );
+  const fixable = violations.filter(isRewritable);
   if (fixable.length === 0 && !polish) return { violations, noFixable: true };
 
   const ceiling = paragraphCeiling(setup.craft.responseLength);
@@ -412,6 +417,17 @@ export async function repairReply(
       );
     }
   } else if (after.length >= violations.length) {
+    // The flagged kinds persist through every rewrite by design (see `isRewritable`),
+    // so a raw count reads as failure even when the rewrite did its whole job — or,
+    // as here, reports "3 of 3" when only one problem was ever rewritable. Count
+    // what the rewrite could touch; name the rest as flagged, not failed.
+    const flagged = violations.length - fixable.length;
+    if (flagged > 0) {
+      const left = after.filter(isRewritable).length;
+      throw new Error(
+        `the repair left ${left} of ${fixable.length} rewritable problem${fixable.length === 1 ? '' : 's'} (${flagged} flagged, not rewritten); it was not applied`,
+      );
+    }
     throw new Error(
       `the repair left ${after.length} of ${violations.length} problems; it was not applied`,
     );

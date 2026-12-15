@@ -1311,7 +1311,7 @@ export default function Chat() {
         // The reply changed under the repair, so there is no version to show. Not a
         // failure of the reader's text; say what happened and re-read the truth.
         if (result.discarded) {
-          toast.failure('The reply changed while it was being fixed.');
+          toast.failure('The reply changed while it was being fixed.', { persist: false });
           reload();
           return;
         }
@@ -1326,7 +1326,9 @@ export default function Chat() {
         // preserve-every-line contract forbids cutting. The row keeps its issues badge;
         // the reader regenerates or trims the quoted lines by hand.
         if (result.noFixable) {
-          toast.failure('Flagged only — dialogue balance has no automatic fix.');
+          toast.failure('Flagged only — dialogue balance has no automatic fix.', {
+            persist: false,
+          });
           reload();
           return;
         }
@@ -1345,9 +1347,9 @@ export default function Chat() {
         }
         reload();
       } catch (cause) {
-        toast.failure(messageOf(cause));
-        // The server records a failed repair before it answers, so the row can show the
-        // reason and a Retry instead of only a toast that disappears.
+        // Transient: the server records a failed repair before it answers, so the row
+        // shows the reason and a Retry under the reply — the toast is the duplicate.
+        toast.failure(messageOf(cause), { persist: false });
         reload();
       } finally {
         setFixingId(null);

@@ -477,6 +477,35 @@ describe('repairReply', () => {
     });
   });
 
+  test('a mixed failure counts rewritable problems, not flagged ones', async () => {
+    // The live shape that read as "3 of 3": one rewritable finding plus dialogue
+    // findings that persist through every rewrite by design. The message must say
+    // which is which, or every retry reads as total failure.
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'silent');
+    const messageId = seedMessage(db, chatId, 'm26', 'Her jaw works. "Hi." "Bye." She waits.');
+
+    await withReply('Her jaw works. "Hi." "Bye." She waits outside.', async () => {
+      await expect(repairReply(env, chatId, messageId, { activate: false })).rejects.toThrow(
+        'the repair left 1 of 1 rewritable problem (1 flagged, not rewritten); it was not applied',
+      );
+    });
+  });
+
+  test('a failure with no flagged findings keeps the plain count', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often');
+    const messageId = seedMessage(db, chatId, 'm27', 'Her jaw works. "Hi." She waits.');
+
+    await withReply('Her jaw works. "Hi." She waits outside.', async () => {
+      await expect(repairReply(env, chatId, messageId, { activate: false })).rejects.toThrow(
+        'the repair left 1 of 1 problems; it was not applied',
+      );
+    });
+  });
+
   test('rejects a repair that paraphrases the dialogue', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
