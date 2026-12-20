@@ -31,13 +31,19 @@ interface OpencodeFrame {
  *    accepted). The header is set explicitly rather than inherited from `fetch`.
  *  - Reasoning is off via `reasoning_effort: "none"`. Every model in the catalogue
  *    advertises `capabilities.reasoning: true`, and the effort ladder for some of them has
- *    no "none" rung — but measured against `hy4-flash-free`, `glm-5.3-flash` and
+ *    no "none" rung — measured against `hy4-flash-free`, `glm-5.3-flash` and
  *    `deepseek-v4.1-flash`, the key was accepted by all three and produced zero
  *    `reasoning_content` characters. A cheap trivial call then answered in 1-2 s, against
  *    15-50 s on the Kenari gateway.
+ *  - Not every destination tolerates `"none"`: a model whose ladder is strictly validated
+ *    (muse-ember-1.1: minimal…max) rejects the whole request, and no per-request spelling
+ *    can know another model's ladder up front. That repair belongs at the fetch boundary —
+ *    `fetchProviderRequest` (`./request.ts`) reads the supported ladder from that 400,
+ *    remaps to the nearest allowed rung, retries once, and remembers it per model.
  *
- * `reasoning_content` frames are deliberately ignored: the narrator has no reasoning UI,
- * and the flag above is what keeps them from being produced at all.
+ * `reasoning_content` frames are parsed separately from `text` (`ParsedFrame.reasoning`)
+ * — the consult's thinking tab reads them; treating them as the answer would show the
+ * model's scratch work as the reply.
  */
 export const opencodeGo: Provider = {
   id: 'opencode-go',

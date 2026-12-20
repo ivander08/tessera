@@ -2,6 +2,7 @@ import { loadEffectiveSettings } from './effective';
 import type { ChatSettings } from './db';
 import { keyErrorMessage, loadProviderKey } from './keys';
 import { getProvider } from './providers';
+import { fetchProviderRequest } from './providers/request';
 import type { Provider, WireMessage } from './providers/types';
 import { parseSse } from '../../src/lib/sse';
 import { estimateTokens } from '../../src/lib/tokenEstimate';
@@ -284,7 +285,10 @@ export async function complete(
       json: opts.json,
     });
 
-    const res = await fetch(url, { ...init, body: JSON.stringify(body) });
+    const res = await fetchProviderRequest(provider, model, url, {
+      ...init,
+      body: JSON.stringify(body),
+    });
     if (!res.ok) {
       // Kenari's 401 is plain text, so the error reader — never `res.json()` — decides.
       throw new Error(provider.readError(res.status, await res.text().catch(() => '')));
@@ -356,7 +360,10 @@ export async function streamCheap(
       json: opts.json,
     });
 
-    const res = await fetch(url, { ...init, body: JSON.stringify(body) });
+    const res = await fetchProviderRequest(provider, model, url, {
+      ...init,
+      body: JSON.stringify(body),
+    });
     if (!res.ok) {
       throw new Error(provider.readError(res.status, await res.text().catch(() => '')));
     }

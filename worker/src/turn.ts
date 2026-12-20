@@ -2,6 +2,7 @@ import { getChat } from './db';
 import { loadEffectiveSettings } from './effective';
 import { loadProviderKey, keyErrorMessage } from './keys';
 import { getProvider } from './providers';
+import { fetchProviderRequest } from './providers/request';
 import type { NormalizedUsage, Provider } from './providers/types';
 import { badRequest, notFound, readJson } from './http';
 import { buildPrompt, send } from './prompt';
@@ -290,7 +291,10 @@ async function runTurn(
       // `pipeStream`. Without it, Stop on a quiet provider was only noticed when the next
       // frame arrived — so a slow model kept generating for the rest of the reply, and a
       // later Continue answered a turn that was still being written.
-      response = await fetch(request.url, { ...request.init, signal });
+      response = await fetchProviderRequest(provider, settings.model, request.url, {
+        ...request.init,
+        signal,
+      });
     } catch (error) {
       return failTurn(messageOf(error), 'network');
     }
