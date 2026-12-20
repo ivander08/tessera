@@ -431,6 +431,33 @@ describe('a caller-chosen model', () => {
     expect(calls[0].headers['x-opencode-session']).toBe('side-channel');
     expect(calls[0].body.model).toBe('hy4-flash-free');
     expect(calls[0].body.reasoning_effort).toBe('none');
+    // Regression: the side channel used to bolt Kenari's `enable_thinking: false` onto
+    // every provider's body. opencode-go rejects it on openai-responses destinations
+    // (`400 enable_thinking: cannot be represented by openai-responses`); its adapter
+    // already disabled reasoning with `reasoning_effort: "none"` above.
+    expect(calls[0].body).not.toHaveProperty('enable_thinking');
+  });
+
+  test('streamCheap on opencode-go sends no enable_thinking either', async () => {
+    const env = await configuredEnv();
+    const original = globalThis.fetch;
+    const bodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return streamedReply(['{"ok":true}'], 'stop');
+    }) as unknown as typeof fetch;
+    try {
+      await streamCheap(env, {
+        messages: [{ role: 'user', content: 'u' }],
+        model: 'glm-5.3-flash',
+        provider: 'opencode-go',
+        reasoningEffort: 'high',
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(bodies[0].reasoning_effort).toBe('high');
+    expect(bodies[0]).not.toHaveProperty('enable_thinking');
   });
 
   test('an unregistered provider is ignored, not trusted', async () => {

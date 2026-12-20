@@ -226,32 +226,27 @@ async function prepare(
 }
 
 /**
- * The body `buildRequest` built, with the two flags every side-channel call sets.
+ * The body `buildRequest` built, with the transport-only flags every side-channel call
+ * sets: `stream`, and the JSON response format.
  *
- * `enable_thinking` is the one that matters: reasoning models (deepseek-v4-flash) emit
- * their thinking into `reasoning_content` and leave `content` empty until thinking ends.
- * Every caller here wants the answer, not the thinking, and a side-channel budget is small
- * enough that thinking consumes all of it: measured, 2048 tokens of reasoning produced
- * `content: ""` with `finish_reason: "length"`, which surfaced to the user as "Unexpected
- * end of JSON input" because `JSON.parse("")` throws. Asking for the answer directly is the
- * fix. Providers that do not know the flag ignore it; measured against
- * `deepseek-v4-1-flash` it changes nothing and returns a *longer* answer.
+ * Reasoning-off is NOT set here. Each provider's `buildRequest` already spells it for its
+ * own destination from the `disableReasoning`/`reasoningEffort` fields `prepare` passes it:
+ * Kenari `enable_thinking: false`, OpenRouter `reasoning: { enabled: false }`, opencode-go
+ * `reasoning_effort: "none"`. Blanket-injecting `enable_thinking: false` here was measured
+ * failing on opencode-go — its openai-responses destinations reject the foreign key with
+ * `400 enable_thinking: cannot be represented by openai-responses`. One adapter's flag is
+ * never another gateway's synonym; the adapter owns the spelling.
  *
- * `buildRequest` always sets `stream: true` for the chat path, so the flag is overridden
+ * `buildRequest` always sets `stream: true` for the chat path, so `stream` is overridden
  * here on the already-built body rather than asked for again.
  */
 function sideChannelBody(
   init: RequestInit,
-  opts: { stream: boolean; json?: boolean; reasoningEffort?: ReasoningEffort },
+  opts: { stream: boolean; json?: boolean },
 ): Record<string, unknown> {
   const body = { ...(JSON.parse(String(init.body)) as Record<string, unknown>) };
   body.stream = opts.stream;
   if (opts.json) body.response_format = { type: 'json_object' };
-  // Forced off ONLY when reasoning is off. `enable_thinking` is Kenari's spelling; a
-  // consult that asked for reasoning must not be silently overridden here.
-  if (!opts.reasoningEffort || opts.reasoningEffort === 'off') {
-    body.enable_thinking = false;
-  }
   return body;
 }
 
@@ -287,7 +282,6 @@ export async function complete(
     const body = sideChannelBody(init, {
       stream: false,
       json: opts.json,
-      reasoningEffort: opts.reasoningEffort,
     });
 
     const res = await fetch(url, { ...init, body: JSON.stringify(body) });
@@ -360,7 +354,6 @@ export async function streamCheap(
     const body = sideChannelBody(init, {
       stream: true,
       json: opts.json,
-      reasoningEffort: opts.reasoningEffort,
     });
 
     const res = await fetch(url, { ...init, body: JSON.stringify(body) });
