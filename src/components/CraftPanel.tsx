@@ -130,6 +130,7 @@ export function CraftPanel({ chatId }: { chatId: string }) {
           proseGuard: SceneSetup['proseGuard'];
           proseBans: string[];
           proseSample: string;
+          proseGuardApply: boolean;
         };
       }>(`/api/chats/${encodeURIComponent(chatId)}/scene`),
     [chatId],
@@ -151,6 +152,7 @@ export function CraftPanel({ chatId }: { chatId: string }) {
   const proseGuard = data?.setup.proseGuard;
   const proseBans = data?.setup.proseBans;
   const proseSample = data?.setup.proseSample;
+  const proseGuardApply = data?.setup.proseGuardApply;
 
   /**
    * Top-level setup fields (the prose guard) are one PATCH with the field itself, not the
@@ -158,7 +160,9 @@ export function CraftPanel({ chatId }: { chatId: string }) {
    * field by field.
    */
   async function patchSetup(
-    change: Partial<Pick<SceneSetup, 'proseGuard' | 'proseBans' | 'proseSample'>>,
+    change: Partial<
+      Pick<SceneSetup, 'proseGuard' | 'proseBans' | 'proseGuardApply' | 'proseSample'>
+    >,
   ) {
     setPendingKey(Object.keys(change)[0] ?? 'prose');
     try {
@@ -227,11 +231,12 @@ export function CraftPanel({ chatId }: { chatId: string }) {
             <CraftPreview craft={craft} />
           ) : (
             <>
-              {proseGuard && proseBans && proseSample !== undefined && (
+              {proseGuard && proseBans && proseSample !== undefined && proseGuardApply !== undefined && (
                 <ProseGuardPanel
                   mode={proseGuard}
                   bans={proseBans}
                   sample={proseSample}
+                  apply={proseGuardApply}
                   pendingKey={pendingKey}
                   onPatch={patchSetup}
                 />
@@ -262,15 +267,19 @@ function ProseGuardPanel({
   mode,
   bans,
   sample,
+  apply,
   pendingKey,
   onPatch,
 }: {
   mode: SceneSetup['proseGuard'];
   bans: string[];
   sample: string;
+  apply: boolean;
   pendingKey: string | null;
   onPatch: (
-    change: Partial<Pick<SceneSetup, 'proseGuard' | 'proseBans' | 'proseSample'>>,
+    change: Partial<
+      Pick<SceneSetup, 'proseGuard' | 'proseBans' | 'proseGuardApply' | 'proseSample'>
+    >,
   ) => Promise<void>;
 }) {
   const [banText, setBanText] = useState(bans.join('\n'));
@@ -317,6 +326,22 @@ function ProseGuardPanel({
             </option>
           ))}
         </select>
+      </label>
+
+      <label className="form-row is-toggle" aria-busy={pendingKey === 'proseGuardApply'}>
+        <span className="form-label">
+          <span>Apply fixes automatically</span>
+          <span className="form-hint">
+            Auto mode only: a successful fix becomes the active version — swipe back to
+            undo.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          checked={apply}
+          disabled={pendingKey === 'proseGuardApply' || mode !== 'auto'}
+          onChange={(event) => void onPatch({ proseGuardApply: event.target.checked })}
+        />
       </label>
 
       <label className="form-row">

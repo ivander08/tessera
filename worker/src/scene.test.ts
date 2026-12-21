@@ -108,6 +108,7 @@ describe('scene setup: writing', () => {
       proseGuard: DEFAULT_SCENE_SETUP.proseGuard,
       proseBans: DEFAULT_SCENE_SETUP.proseBans,
       proseSample: DEFAULT_SCENE_SETUP.proseSample,
+      proseGuardApply: DEFAULT_SCENE_SETUP.proseGuardApply,
       craft: DEFAULT_SCENE_SETUP.craft,
     });
     expect(await loadSceneSetup(env, chatId)).toEqual(payload.setup);

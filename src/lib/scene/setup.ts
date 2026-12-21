@@ -92,6 +92,12 @@ export interface SceneSetup {
    * preset's prose rules.
    */
   proseSample: string;
+  /**
+   * Auto mode only: a successful repair becomes the active version instead of an
+   * inactive swipe. Opt-in because it swaps text under the reader — the original
+   * stays one swipe back, which is the undo. Off by default.
+   */
+  proseGuardApply: boolean;
   /** How the scene is written. */
   craft: Craft;
 }
@@ -291,6 +297,7 @@ export const DEFAULT_SCENE_SETUP: SceneSetup = {
   proseGuard: 'button',
   proseBans: [],
   proseSample: '',
+  proseGuardApply: false,
   craft: DEFAULT_CRAFT,
 };
 
@@ -1340,6 +1347,7 @@ export function parseSceneSetup(
   const proseGuard = record.proseGuard;
   const proseBans = record.proseBans;
   const proseSample = record.proseSample;
+  const proseGuardApply = record.proseGuardApply;
 
   return {
     timePace:
@@ -1378,6 +1386,8 @@ export function parseSceneSetup(
       : fallback.proseBans,
     proseSample:
       typeof proseSample === 'string' ? proseSample.slice(0, 4000) : fallback.proseSample,
+    proseGuardApply:
+      typeof proseGuardApply === 'boolean' ? proseGuardApply : fallback.proseGuardApply,
     craft: parseCraft(record.craft, fallback.craft),
   };
 }

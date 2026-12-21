@@ -126,6 +126,19 @@ shoulder, hands wrapped around a mug, skin tightening — never as the body shak
 any form.
 </craft_antislop>`;
 
+/**
+ * Two lines of the prefix ANTISLOP block, repeated where it is read last.
+ *
+ * The full block stays in the cached prefix — it is long, and tail tokens bill at
+ * full price. But a rule sitting in the prefix is outweighed by the chat history
+ * it is meant to govern (see `renderAntiRepetition`), so the tail carries the
+ * terse reminder and the prefix carries the detail. This is the same split the
+ * vocalisation block already uses.
+ */
+const ANTISLOP_REMINDER = `<craft_antislop_reminder>
+Apply the craft anti-slop rules to this reply: direct assertions, no not-X-but-Y foils, no stocked body semaphore, no delivery reports, no fragment chains — complete sentences, one idea each.
+</craft_antislop_reminder>`;
+
 const INTERIORITY = `<craft_interiority>
 NPC interiority is brief and tactical: a thought that changes what that character does
 next, never an essay. The reader's interior is never written — not their thoughts,
@@ -344,6 +357,7 @@ export function renderAntiRepetition(craft: Craft): string {
   const parts: string[] = [];
   if (craft.antiParrot) parts.push(ANTI_PARROT);
   if (craft.stagnation) parts.push(STAGNATION);
+  if (craft.antiSlop) parts.push(ANTISLOP_REMINDER);
   return parts.join('\n');
 }
 

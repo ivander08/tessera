@@ -12,6 +12,7 @@ import {
 } from '../../../src/lib/prose/guard';
 import type { Craft, SceneSetup } from '../../../src/lib/scene/setup';
 import { claimProse, clearProseStatus, setProseStatus } from './state';
+import { learnProseBans } from './learn';
 
 /**
  * The prose guard's repair pass.
@@ -62,6 +63,20 @@ const DIALOGUE_LINE_CEILING: Record<Craft['dialogueFrequency'], number | null> =
   balanced: null,
   often: null,
   talkative: null,
+};
+
+/**
+ * Fragment-share ceilings by rhythm setting. `percussive` permits fragments by
+ * design and `off` leaves sentence shape to the card — the same null-means-the-card
+ * shape as the dialogue ceilings above. `dynamic` allows short sentences for action
+ * beats but not a reply that has stopped writing complete sentences.
+ */
+const FRAGMENT_CEILING: Record<Craft['rhythm'], number | null> = {
+  off: null,
+  uniform: 0.2,
+  sprawling: 0.15,
+  percussive: null,
+  dynamic: 0.35,
 };
 
 /**
@@ -164,9 +179,43 @@ export async function inspectReply(
     maxParagraphs: paragraphCeiling(setup.craft.responseLength),
     dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
     dialogueLinesMax: DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
+    fragmentMax: FRAGMENT_CEILING[setup.craft.rhythm],
   });
 
   return { setup, target, previous, shapeHistory, violations };
+}
+
+/**
+ * One steering line for the NEXT turn, naming what the last reply was flagged for.
+ *
+ * The conversation history is the strongest prose instruction the model gets — it
+ * copies its own recent replies — so a rule the last reply broke is worth restating
+ * at the tail, in the freshest slot, with the actual findings attached. Detection
+ * is local and deterministic; this never spends a model call, and any failure
+ * degrades to no steer rather than a failed turn.
+ */
+export async function lastViolationSteer(env: Env, chatId: string): Promise<string> {
+  try {
+    const setup = await loadSceneSetup(env, chatId);
+    if (setup.proseGuard === 'off') return '';
+    const row = await env.DB.prepare(
+      `SELECT id FROM messages
+        WHERE chat_id = ? AND role = 'assistant' AND deleted = 0 AND active = 1
+        ORDER BY seq DESC LIMIT 1`,
+    )
+      .bind(chatId)
+      .first<{ id: string }>();
+    if (!row) return '';
+    const inspection = await inspectReply(env, chatId, row.id);
+    if (inspection.violations.length === 0) return '';
+    const findings = inspection.violations
+      .slice(0, 3)
+      .map((violation) => violation.detail)
+      .join('; ');
+    return `[Prose note: your last reply was flagged — ${findings}. Do not repeat those shapes in this reply. Stay in character; do not acknowledge this note.]`;
+  } catch {
+    return '';
+  }
 }
 
 /** Whether the reply still holds the text the inspection was made against. */
@@ -219,13 +268,31 @@ function systemPrompt(voice: string, violations: GuardViolation[], polish: boole
   const problem = polish
     ? `The reader marked this reply as flat. No specific tic was named: make the narration more concrete, more specific, and more clearly in this voice without changing what happens.`
     : `The detector found these problems in the reply:\n${list}`;
+  const kinds = new Set(violations.map((violation) => violation.kind));
+  const fixes = [
+    kinds.has('fragments')
+      ? '- Join fragments into complete sentences of natural length, one idea per sentence.'
+      : '',
+    kinds.has('contrastFoil')
+      ? '- Rewrite manufactured contrasts as the direct assertion alone, followed by one concrete specific.'
+      : '',
+    kinds.has('deliveryReport')
+      ? '- Delete delivery reports ("the words came out…"); let the spoken line carry itself.'
+      : '',
+    kinds.has('scaffold')
+      ? '- Replace scaffold comparisons with direct physical or behavioural description.'
+      : '',
+  ]
+    .filter((line) => line.length > 0)
+    .join('\n');
+  const fixBlock = fixes ? '\n' + fixes + '\n' : '';
   return `You are correcting the prose of one roleplay reply. Rewrite ONLY the narration.
 
 The voice this chat is written in:
 ${voice}
 
 ${problem}
-
+${fixBlock}
 Rules:
 - Preserve every quoted line of dialogue exactly, in the same order. Preserve every phone message and every backticked line. They are not yours to edit.
 - Preserve every event, action, and fact. Do not add plot, do not remove plot, do not invent a new beat.
@@ -411,6 +478,7 @@ export async function repairReply(
     maxParagraphs: paragraphCeiling(setup.craft.responseLength),
     dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
     dialogueLinesMax: DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
+    fragmentMax: FRAGMENT_CEILING[setup.craft.rhythm],
   });
   if (polish) {
     // There was nothing to fix, so there is no violation count to improve. The only
@@ -445,6 +513,23 @@ export async function repairReply(
   }
 
   const id = await addProseAlternative(env, chatId, messageId, repaired, options.activate);
+
+  // An activated repair is an accepted fix: what it removed from the narration is
+  // the reader's taste stated as a diff. Learn it the same conservative way hand
+  // edits are learned (stock beats and repeated phrases only). A failed learn must
+  // never surface as a failed repair — the version is already stored.
+  if (options.activate) {
+    try {
+      await learnProseBans(env, chatId, target.content, repaired);
+    } catch (error) {
+      console.warn(
+        `[prose] learning from repair failed for chat=${chatId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
   return { violations, id, repaired };
 }
 
@@ -492,7 +577,9 @@ export async function maybeGuardProse(
 
   // A length-only repair removes paragraph breaks and changes no word. Showing it
   // immediately is the point: the reader set a paragraph count and the reply broke it.
-  // Any prose rewrite stays inactive so the original can be compared.
+  // Any prose rewrite stays inactive so the original can be compared — unless the
+  // reader opted into applying fixes, in which case the repaired version becomes
+  // active and the original is one swipe back.
   const lengthOnly = inspected.violations.every((violation) => violation.kind === 'length');
 
   try {
@@ -500,7 +587,7 @@ export async function maybeGuardProse(
       env,
       chatId,
       messageId,
-      { activate: lengthOnly },
+      { activate: lengthOnly || inspected.setup.proseGuardApply },
       inspected,
     );
     if (result.discarded) {

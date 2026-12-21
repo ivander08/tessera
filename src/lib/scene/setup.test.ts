@@ -29,6 +29,7 @@ describe('parseSceneSetup', () => {
       proseGuard: 'auto',
       proseBans: ['jaw works'],
       proseSample: 'She sets the mug down. "You asked."',
+      proseGuardApply: true,
       craft: DEFAULT_CRAFT,
     };
     expect(parseSceneSetup(setup)).toEqual(setup);
@@ -59,6 +60,13 @@ describe('parseSceneSetup', () => {
     expect(parsed.generateOpeningState).toBe(DEFAULT_SCENE_SETUP.generateOpeningState);
   });
 
+  test('proseGuardApply survives a round trip, and a wrong-typed value keeps the stored one', () => {
+    expect(parseSceneSetup({ proseGuardApply: true }).proseGuardApply).toBe(true);
+    const stored = { ...DEFAULT_SCENE_SETUP, proseGuardApply: true };
+    expect(parseSceneSetup({ proseGuardApply: 'yes' }, stored).proseGuardApply).toBe(true);
+    expect(parseSceneSetup({}).proseGuardApply).toBe(false);
+  });
+
   test('ignores unknown keys rather than carrying them through', () => {
     const parsed = parseSceneSetup({ timePace: 'manual', somethingElse: 1 });
     expect(parsed).toEqual({ ...DEFAULT_SCENE_SETUP, timePace: 'manual' });
@@ -85,6 +93,7 @@ describe('parseSceneSetup', () => {
       proseGuard: 'auto',
       proseBans: ['jaw works'],
       proseSample: 'She sets the mug down.',
+      proseGuardApply: true,
       craft: DEFAULT_CRAFT,
     };
     expect(parseSceneSetup({ timePace: 'bogus' }, { ...stored }).timePace).toBe('manual');
@@ -134,6 +143,7 @@ describe('parseSceneSetup — craft', () => {
       proseGuard: 'button',
       proseBans: ['throat works'],
       proseSample: '',
+      proseGuardApply: true,
       craft: {
         contentPolicy: false,
         pov: 'third',

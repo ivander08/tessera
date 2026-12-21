@@ -4,6 +4,7 @@ import {
   dialogueDiff,
   dialogueShare,
   firstSentence,
+  fragmentShare,
   learnFromEdit,
   openerShape,
   openerShapeLines,
@@ -89,6 +90,106 @@ describe('detectViolations', () => {
       'She shrugs. "I came in and locked the door and set the mug down and turned around."',
     );
     expect(dialogue.some((entry) => entry.kind === 'andChain')).toBe(false);
+  });
+
+  test('flags narration collapsed into fragments past the ceiling', () => {
+    const reply = [
+      'Hand over hers.',
+      'Watching her blush.',
+      'The room was quiet for a long moment while neither of them spoke at all.',
+      'Rain kept ticking against the window behind her through the whole quiet.',
+      'Still nothing.',
+      'He waited by the door with his coat still on and his hat in his hands.',
+      'No reply.',
+      'The kettle clicked off in the kitchen and nobody moved to make tea.',
+      'Just silence.',
+      'She pulled the blanket higher around her shoulders and stared at the wall.',
+    ].join(' ');
+    const found = detectViolations(reply, { fragmentMax: 0.35 });
+    const fragments = found.find((entry) => entry.kind === 'fragments');
+    expect(fragments?.detail).toBe('5 of 10 narration sentences are fragments (≤3 words)');
+    expect(fragmentShare(reply)).toBe(0.5);
+    // No ceiling (the percussive rhythm) means the same reply is clean of this kind.
+    expect(
+      detectViolations(reply, { fragmentMax: null }).some((entry) => entry.kind === 'fragments'),
+    ).toBe(false);
+  });
+
+  test('does not judge fragments below the minimum sentence count, and never counts dialogue', () => {
+    expect(detectViolations('Hand over hers. Watching her blush. Still nothing.', {
+      fragmentMax: 0.1,
+    }).some((entry) => entry.kind === 'fragments')).toBe(false);
+    expect(fragmentShare('One. Two.')).toBeNull();
+
+    // Five long narration sentences and a string of clipped spoken lines: the clips
+    // are speech rhythm, masked out of the narration before sentences are counted.
+    const reply = [
+      'The room was quiet for a long moment while neither of them spoke at all.',
+      '"No."',
+      'Rain kept ticking against the window behind her through the whole quiet.',
+      '"Still no."',
+      'He waited by the door with his coat still on and his hat in his hands.',
+      '"Nothing."',
+      'The kettle clicked off in the kitchen and nobody moved to make tea.',
+      '"Fine."',
+      'She pulled the blanket higher around her shoulders and stared at the wall.',
+    ].join(' ');
+    expect(fragmentShare(reply)).toBeNull();
+    expect(detectViolations(reply, { fragmentMax: 0.1 }).some((e) => e.kind === 'fragments')).toBe(
+      false,
+    );
+  });
+
+  test('flags manufactured contrasts in narration, not in dialogue or ordinary corrections', () => {
+    expect(
+      detectViolations('This was not a threat but a promise, typed out and left behind.').some(
+        (entry) => entry.kind === 'contrastFoil',
+      ),
+    ).toBe(true);
+    expect(
+      detectViolations("His voice wasn't flat, it was final, and he left it there.").some(
+        (entry) => entry.kind === 'contrastFoil',
+      ),
+    ).toBe(true);
+    expect(
+      detectViolations('"This is not a threat but a promise." She sits down slowly.').some(
+        (entry) => entry.kind === 'contrastFoil',
+      ),
+    ).toBe(false);
+    expect(detectViolations('She wanted tea, not coffee, and poured both anyway.').some(
+      (entry) => entry.kind === 'contrastFoil',
+    )).toBe(false);
+  });
+
+  test('flags delivery reports in narration only', () => {
+    expect(
+      detectViolations('The words came out flat and final before she could stop them.').some(
+        (entry) => entry.kind === 'deliveryReport',
+      ),
+    ).toBe(true);
+    expect(
+      detectViolations('She came out of the kitchen carrying two mugs.').some(
+        (entry) => entry.kind === 'deliveryReport',
+      ),
+    ).toBe(false);
+    expect(
+      detectViolations('"The words came out flat." She shrugs and looks away.').some(
+        (entry) => entry.kind === 'deliveryReport',
+      ),
+    ).toBe(false);
+  });
+
+  test('flags scaffold comparisons, not plain descriptions of a person', () => {
+    expect(
+      detectViolations('She watched him with the patience of someone who has waited years.').some(
+        (entry) => entry.kind === 'scaffold',
+      ),
+    ).toBe(true);
+    expect(
+      detectViolations('She told the story of someone who had left town years ago.').some(
+        (entry) => entry.kind === 'scaffold',
+      ),
+    ).toBe(false);
   });
 
   test('flags a reply over its paragraph ceiling', () => {

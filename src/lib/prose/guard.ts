@@ -10,7 +10,9 @@
  * previous reply's sentence, a narration sentence that chains three "and" clauses, a
  * reply that ran past its own length setting, a reply that talks past its dialogue
  * setting, and replies that keep opening in the same shape — "The …" narration or
- * ellipsis-led speech. Anything subtler is left to the reader.
+ * ellipsis-led speech, narration that has collapsed into sentence fragments, and
+ * three stocked constructions: manufactured contrasts, delivery reports and
+ * scaffold comparisons. Anything subtler is left to the reader.
  */
 
 export type GuardKind =
@@ -22,7 +24,11 @@ export type GuardKind =
   | 'dialogueShare'
   | 'openerShape'
   | 'dialogueOpener'
-  | 'dialogueLines';
+  | 'dialogueLines'
+  | 'fragments'
+  | 'contrastFoil'
+  | 'deliveryReport'
+  | 'scaffold';
 
 export interface GuardViolation {
   kind: GuardKind;
@@ -61,7 +67,15 @@ export interface GuardOptions {
    * a "silent" ceiling. `null` means no line ceiling. Phone-text lines never
    * count (see `DialogueSplit.speech`).
    */
-  dialogueLinesMax?: number | null;
+   dialogueLinesMax?: number | null;
+  /**
+   * Fragment-share ceiling for the chat's rhythm setting: the share of narration
+   * sentences of three words or fewer past which the reply has collapsed into
+   * telegraphic fragments ("Hand over hers. Watching her blush.") rather than
+   * choosing short sentences. `null` means no ceiling — the percussive rhythm
+   * permits fragments by design, and `off` leaves sentence shape to the card.
+   */
+  fragmentMax?: number | null;
 }
 
 /**
@@ -288,6 +302,69 @@ export function dialogueShare(content: string): number | null {
   return spoken / total;
 }
 
+/** Narration sentences, split the same way the and-chain check splits them. */
+function narrationSentences(narration: string): string[] {
+  return narration
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+/** Fewer narration sentences than this and a fragment share is noise, not a finding. */
+const FRAGMENT_MIN_SENTENCES = 8;
+/** A fragment is a narration sentence of at most this many words. */
+const FRAGMENT_MAX_WORDS = 3;
+
+interface FragmentStats {
+  share: number;
+  fragments: number;
+  total: number;
+  first: string;
+}
+
+function fragmentStats(narration: string): FragmentStats | null {
+  const sentences = narrationSentences(narration)
+    .map((sentence) => ({ sentence, words: sentence.match(/[a-z0-9']+/gi) ?? [] }))
+    .filter((entry) => entry.words.length > 0);
+  if (sentences.length < FRAGMENT_MIN_SENTENCES) return null;
+  const found = sentences.filter((entry) => entry.words.length <= FRAGMENT_MAX_WORDS);
+  return {
+    share: found.length / sentences.length,
+    fragments: found.length,
+    total: sentences.length,
+    first: found[0]?.sentence ?? '',
+  };
+}
+
+/**
+ * The share of narration sentences that are fragments, or null when the reply has
+ * too few narration sentences to judge. Dialogue never counts: spoken fragments
+ * masked out of the narration are speech rhythm, not prose collapse.
+ */
+export function fragmentShare(content: string): number | null {
+  return fragmentStats(splitDialogue(content).narration)?.share ?? null;
+}
+
+/**
+ * Stocked constructions, matched on narration only. Each pattern is the shape, not
+ * a word list — a banned phrase just gets a synonym, a banned shape does not.
+ * Kept deliberately narrow: the first contrast pattern needs the "but", the second
+ * the "isn't X, it's Y" turn, so an ordinary correction ("tea, not coffee") is clean.
+ */
+const CONTRAST_FOIL_PATTERNS: RegExp[] = [
+  /\bnot\s+(?:just\s+|only\s+|merely\s+)?[^.!?\n]{1,60}?\bbut\b/,
+  /\b(?:isn't|wasn't|isn’t|wasn’t)\b[^.!?\n]{1,60}?\b(?:it's|it is|it was)\b/,
+];
+
+const DELIVERY_REPORT_PATTERNS: RegExp[] = [
+  /\b(?:words|voice|answer|reply|question|laugh|tone|line|syllables)\s+(?:came|slipped|scraped|forced|dragged|spilled|escaped|emerged)\s+out\b/,
+];
+
+const SCAFFOLD_PATTERNS: RegExp[] = [
+  /\bwith the\s+(?:[a-z']+\s+){1,4}of\s+(?:someone|somebody|anyone|a person)\s+who\b/,
+  /\b(?:air|expression|patience|pace|presence|look|manner)\s+of\s+(?:someone|somebody|anyone|a person)\s+who\b/,
+];
+
 function shingles(words: string[], size: number): string[] {
   const out: string[] = [];
   for (let i = 0; i + size <= words.length; i += 1) out.push(words.slice(i, i + size).join(' '));
@@ -316,6 +393,25 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
     if (seen.has(ban) || !lowerNarration.includes(ban)) continue;
     seen.add(ban);
     violations.push({ kind: 'banned', detail: `stock beat: "${ban}"`, snippet: ban });
+  }
+
+  const constructionChecks: Array<{ kind: GuardKind; label: string; patterns: RegExp[] }> = [
+    { kind: 'contrastFoil', label: 'manufactured contrast', patterns: CONTRAST_FOIL_PATTERNS },
+    { kind: 'deliveryReport', label: 'delivery report', patterns: DELIVERY_REPORT_PATTERNS },
+    { kind: 'scaffold', label: 'scaffold comparison', patterns: SCAFFOLD_PATTERNS },
+  ];
+  for (const check of constructionChecks) {
+    for (const pattern of check.patterns) {
+      const matched = lowerNarration.match(pattern);
+      if (!matched) continue;
+      const text = matched[0].trim();
+      violations.push({
+        kind: check.kind,
+        detail: `${check.label}: "${text}"`,
+        snippet: text.slice(0, 160),
+      });
+      break;
+    }
   }
 
   const first = firstSentence(content);
@@ -433,16 +529,24 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
     }
   }
 
-  for (const sentence of narration
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0)) {
+  for (const sentence of narrationSentences(narration)) {
     const count = (sentence.match(/\band\b/gi) ?? []).length;
     if (count >= 3) {
       violations.push({
         kind: 'andChain',
         detail: `${count} "and" clauses in one narration sentence`,
         snippet: sentence.slice(0, 160),
+      });
+    }
+  }
+
+  if (options.fragmentMax != null) {
+    const stats = fragmentStats(narration);
+    if (stats && stats.share > options.fragmentMax) {
+      violations.push({
+        kind: 'fragments',
+        detail: `${stats.fragments} of ${stats.total} narration sentences are fragments (≤3 words)`,
+        snippet: stats.first.slice(0, 160),
       });
     }
   }

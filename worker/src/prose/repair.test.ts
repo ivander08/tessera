@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test';
 
 import { exec, makeTestEnv, one } from '../test/harness';
 import { encryptKey } from '../../../src/lib/crypto';
-import { inspectReply, maybeGuardProse, repairReply } from './repair';
+import { inspectReply, lastViolationSteer, maybeGuardProse, repairReply } from './repair';
+import { loadSceneSetup } from '../scene';
+import { swipeMessage } from '../messages';
 import { claimProse, failStaleProse, pendingProse, setProseStatus, SWEEP_AFTER_MS } from './state';
 import { proseStatusRoute } from '../api/prose';
 import { listMessages } from '../api/chat';
@@ -19,6 +21,20 @@ import type { GuardViolation } from '../../../src/lib/prose/guard';
  */
 
 const TOKEN = 'test-token';
+
+/** Five fragments in ten narration sentences — past the dynamic rhythm's ceiling. */
+const CHOPPY_REPLY = [
+  'Hand over hers.',
+  'Watching her blush.',
+  'The room was quiet for a long moment while neither of them spoke at all.',
+  'Rain kept ticking against the window behind her through the whole quiet.',
+  'Still nothing.',
+  'He waited by the door with his coat still on and his hat in his hands.',
+  'No reply.',
+  'The kettle clicked off in the kitchen and nobody moved to make tea.',
+  'Just silence.',
+  'She pulled the blanket higher around her shoulders and stared at the wall.',
+].join(' ');
 
 function seedChat(db: Database, id = 'chat-1'): string {
   const now = Date.now();
@@ -104,6 +120,7 @@ function useSetup(
   proseGuard: 'off' | 'button' | 'auto',
   responseLength: Craft['responseLength'] = 5,
   dialogueFrequency: Craft['dialogueFrequency'] = 'often',
+  rhythm: Craft['rhythm'] = 'dynamic',
 ): void {
   exec(
     db,
@@ -112,7 +129,7 @@ function useSetup(
     JSON.stringify({
       ...DEFAULT_SCENE_SETUP,
       proseGuard,
-      craft: { ...DEFAULT_CRAFT, responseLength, dialogueFrequency },
+      craft: { ...DEFAULT_CRAFT, responseLength, dialogueFrequency, rhythm },
     }),
     Date.now(),
   );
@@ -418,6 +435,28 @@ describe('stale repairs and the status poll', () => {
 });
 
 describe('repairReply', () => {
+  test('a fragment finding reaches the repair prompt as a join instruction', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often');
+    const messageId = seedMessage(db, chatId, 'm-frag3', CHOPPY_REPLY);
+    const joined = [
+      'She keeps her hand over his and watches the colour rise in her face.',
+      'The room was quiet for a long moment while neither of them spoke at all.',
+      'Rain kept ticking against the window behind her through the whole quiet.',
+      'He waited by the door with his coat still on and his hat in his hands.',
+      'The kettle clicked off in the kitchen and nobody moved to make tea.',
+      'She pulled the blanket higher around her shoulders and stared at the wall.',
+    ].join(' ');
+
+    await withReply(joined, async (sent) => {
+      const result = await repairReply(env, chatId, messageId, { activate: false });
+      expect(result.violations.some((violation) => violation.kind === 'fragments')).toBe(true);
+      expect(result.id).toBeString();
+      const body = sent[0] as { messages: Array<{ role: string; content: string }> };
+      expect(body.messages[0].content).toContain('Join fragments into complete sentences');
+    });
+  });
   test('adds the corrected narration as an inactive version and leaves the dialogue alone', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
@@ -755,6 +794,27 @@ describe('dialogueShare', () => {
     expect(inspection.violations.some((violation) => violation.kind === 'length')).toBe(false);
   });
 
+  test('inspect flags fragment collapse under the dynamic rhythm', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often');
+    const messageId = seedMessage(db, chatId, 'm-frag', CHOPPY_REPLY);
+
+    const inspection = await inspectReply(env, chatId, messageId);
+    const fragments = inspection.violations.find((violation) => violation.kind === 'fragments');
+    expect(fragments?.detail).toBe('5 of 10 narration sentences are fragments (≤3 words)');
+  });
+
+  test('the percussive rhythm permits the same fragments unflagged', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often', 'percussive');
+    const messageId = seedMessage(db, chatId, 'm-frag2', CHOPPY_REPLY);
+
+    const inspection = await inspectReply(env, chatId, messageId);
+    expect(inspection.violations.some((violation) => violation.kind === 'fragments')).toBe(false);
+  });
+
   test('inspect flags an opening-shape habit from the seeded history', async () => {
     const { env, db } = await configured();
     const chatId = seedChat(db);
@@ -892,5 +952,127 @@ describe('dialogueShare', () => {
       expect(result.id).toBeString();
       expect(result.noFixable).toBeUndefined();
     });
+  });
+});
+
+describe('learn from accepted repairs, next-turn steer, auto-apply', () => {
+  test('an activated repair learns the stock beat it removed', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm-learn',
+      'Her jaw works. "You asked." She waits by the door for an answer.',
+    );
+
+    await withReply(
+      'She looks at the door. "You asked." She waits by the door for an answer.',
+      async () => {
+        const result = await repairReply(env, chatId, messageId, { activate: true });
+        expect(result.id).toBeString();
+      },
+    );
+
+    expect((await loadSceneSetup(env, chatId)).proseBans).toContain('jaw works');
+  });
+
+  test('swiping to a repaired version learns it; the repair alone does not', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm-swipe',
+      'Her jaw works. "You asked." She waits by the door for an answer.',
+    );
+
+    await withReply(
+      'She looks at the door. "You asked." She waits by the door for an answer.',
+      async () => {
+        await repairReply(env, chatId, messageId, { activate: false });
+      },
+    );
+    expect((await loadSceneSetup(env, chatId)).proseBans).not.toContain('jaw works');
+
+    const res = await swipeMessage(
+      env,
+      new Request('http://test/swipe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chatId, id: messageId, direction: 'next' }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect((await loadSceneSetup(env, chatId)).proseBans).toContain('jaw works');
+  });
+
+  test('lastViolationSteer names the last reply findings, and stays silent when clean or off', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    useSetup(db, chatId, 'button', 5, 'often');
+    seedMessage(db, chatId, 'm-steer', CHOPPY_REPLY);
+    const steer = await lastViolationSteer(env, chatId);
+    expect(steer).toContain('5 of 10 narration sentences are fragments');
+    expect(steer).toContain('do not acknowledge this note');
+
+    const cleanId = seedChat(db, 'chat-clean');
+    useSetup(db, cleanId, 'button', 5, 'often');
+    seedMessage(
+      db,
+      cleanId,
+      'm-clean',
+      'She sets the mug down on the counter and looks toward the window at the rain.',
+    );
+    expect(await lastViolationSteer(env, cleanId)).toBe('');
+
+    const offId = seedChat(db, 'chat-off');
+    useSetup(db, offId, 'off', 5, 'often');
+    seedMessage(db, offId, 'm-off', CHOPPY_REPLY);
+    expect(await lastViolationSteer(env, offId)).toBe('');
+  });
+
+  test('auto-apply makes the repaired version active', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db);
+    exec(
+      db,
+      'INSERT INTO chat_scene_setup (chat_id, json, updated_at) VALUES (?, ?, ?)',
+      chatId,
+      JSON.stringify({
+        ...DEFAULT_SCENE_SETUP,
+        proseGuard: 'auto',
+        proseGuardApply: true,
+        craft: { ...DEFAULT_CRAFT, responseLength: 5 },
+      }),
+      Date.now(),
+    );
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm-apply',
+      'Her jaw works. "You asked." She waits by the door for an answer.',
+    );
+    const inspection = await inspectReply(env, chatId, messageId);
+    await setProseStatus(env, messageId, 'queued', inspection.violations);
+
+    await withReply(
+      'She looks at the door. "You asked." She waits by the door for an answer.',
+      async (sent) => {
+        await maybeGuardProse(env, chatId, messageId, inspection);
+        expect(sent).toHaveLength(1);
+      },
+    );
+
+    const rows = db
+      .query(
+        `SELECT source, active FROM messages WHERE chat_id = ? AND id != ? ORDER BY created_at`,
+      )
+      .all(chatId, messageId) as Array<{ source: string | null; active: number }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source).toBe('prose');
+    expect(rows[0].active).toBe(1);
   });
 });

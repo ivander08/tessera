@@ -187,6 +187,24 @@ export async function swipeMessage(env: Env, req: Request): Promise<Response> {
     env.DB.prepare('UPDATE messages SET active = 1 WHERE id = ?').bind(chosen.id),
   ]);
 
+  // Swiping TO a repaired version is acceptance, stated with the arrows: what the
+  // repair removed from the narration is worth learning, exactly as a hand edit is.
+  // Swiping back to the original teaches nothing. Never let learning fail the swipe.
+  if (chosen.source === 'prose') {
+    const original = siblings.find((row) => row.source !== 'prose');
+    if (original) {
+      try {
+        await learnProseBans(env, body.chatId, original.content, chosen.content);
+      } catch (error) {
+        console.warn(
+          `[prose] learning from accepted repair failed for chat=${body.chatId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+  }
+
   return json({ ok: true, index: target, count: siblings.length, id: chosen.id });
 }
 

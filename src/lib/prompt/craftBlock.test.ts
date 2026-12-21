@@ -184,6 +184,7 @@ describe('renderCraftBlock', () => {
     expect(block).not.toContain('<craft_motion>');
     expect(block).not.toContain('<craft_density>');
     expect(block).not.toContain('<craft_dialogue_frequency>');
+    expect(block).not.toContain('<craft_antislop_reminder>');
   });
 
   test('density and dialogue frequency render into the tail from the same settings', () => {
@@ -199,14 +200,23 @@ describe('renderCraftBlock', () => {
   test('the anti-repetition rules render into the tail from the same toggles', () => {
     expect(renderAntiRepetition(DEFAULT_CRAFT)).toContain('<craft_no_echo>');
     expect(renderAntiRepetition(DEFAULT_CRAFT)).toContain('<craft_motion>');
+    expect(renderAntiRepetition(DEFAULT_CRAFT)).toContain('<craft_antislop_reminder>');
     expect(
-      renderAntiRepetition({ ...DEFAULT_CRAFT, antiParrot: false, stagnation: false }),
+      renderAntiRepetition({
+        ...DEFAULT_CRAFT,
+        antiParrot: false,
+        stagnation: false,
+        antiSlop: false,
+      }),
     ).toBe('');
     expect(renderAntiRepetition({ ...DEFAULT_CRAFT, stagnation: false })).not.toContain(
       '<craft_motion>',
     );
     expect(renderAntiRepetition({ ...DEFAULT_CRAFT, stagnation: false })).toContain(
       '<craft_no_echo>',
+    );
+    expect(renderAntiRepetition({ ...DEFAULT_CRAFT, antiSlop: false })).not.toContain(
+      '<craft_antislop_reminder>',
     );
     // Determinism, because this block rides in the tail and must not wobble per turn.
     expect(renderAntiRepetition(DEFAULT_CRAFT)).toBe(renderAntiRepetition(DEFAULT_CRAFT));

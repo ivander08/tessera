@@ -20,7 +20,7 @@ import { estimateChatTokens } from '../../src/lib/tokenEstimate';
 import { maybeUpdateState } from './scene';
 import { recordSpeakers } from './cast';
 import { scheduleMemory } from './memory/schedule';
-import { inspectReply, maybeGuardProse, type Inspection } from './prose/repair';
+import { inspectReply, lastViolationSteer, maybeGuardProse, type Inspection } from './prose/repair';
 import { setProseStatus } from './prose/state';
 import type { ChatRow } from './db';
 
@@ -235,6 +235,14 @@ async function runTurn(
     // than a frozen composer. The frames are transport, never prompt — they cannot touch
     // the cached prefix by construction.
     send(controller, { type: 'phase', phase: 'assembling' });
+    // The last reply's guard findings ride the steer slot, dead last before the
+    // reader's message: history outranks prefix rules, so the correction has to sit
+    // where the habit lives. Detection only — a failure here costs the steer, never
+    // the turn (the helper already degrades to '').
+    const guardSteer =
+      mode === 'send' || mode === 'regenerate'
+        ? await lastViolationSteer(env, chat.id)
+        : '';
     const prompt = await buildPrompt(env, chat, settings, {
       mode,
       historyCutoff,
@@ -258,7 +266,7 @@ async function runTurn(
           : mode === 'continue'
             ? CONTINUE_INSTRUCTION
             : '',
-      steer: steer ?? undefined,
+        steer: [guardSteer, steer ?? ''].filter((part) => part.length > 0).join('\n') || undefined,
     });
 
     const request = provider.buildRequest(
