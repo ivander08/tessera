@@ -8,7 +8,11 @@ const MODELS = 'https://opencode.ai/zen/go/v1/models';
 interface OpencodeFrame {
   error?: { message?: string };
   choices?: Array<{
-    delta?: { content?: string | null; reasoning_content?: string | null };
+    delta?: {
+      content?: string | null;
+      reasoning_content?: string | null;
+      reasoning?: string | null;
+    };
     finish_reason?: string | null;
   }>;
   usage?: {
@@ -95,7 +99,12 @@ export const opencodeGo: Provider = {
     const out: ParsedFrame = {};
     const delta = frame.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta.length > 0) out.text = delta;
-    const reasoning = frame.choices?.[0]?.delta?.reasoning_content;
+    // Gateways differ on the key: opencode-go passes through whichever the upstream
+    // sends — `reasoning_content` (GLM) or plain `reasoning` (OpenRouter-style). Reading
+    // only the first made reasoning-heavy models look hung in a consult: their thinking
+    // frames were dropped and nothing showed until content tokens started.
+    const reasoning =
+      frame.choices?.[0]?.delta?.reasoning_content ?? frame.choices?.[0]?.delta?.reasoning;
     if (typeof reasoning === 'string' && reasoning.length > 0) out.reasoning = reasoning;
 
     const reason = frame.choices?.[0]?.finish_reason;

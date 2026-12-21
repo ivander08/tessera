@@ -204,6 +204,12 @@ describe('kenari adapter', () => {
     expect(frame?.usage?.cachedTokens).toBe(8);
   });
 
+  test('reads thinking sent under the plain reasoning key', () => {
+    expect(
+      kenari.parseFrame(JSON.stringify({ choices: [{ delta: { reasoning: 'thinking...' } }] })),
+    ).toEqual({ reasoning: 'thinking...' });
+  });
+
   test('reads a plain-text 401 rather than assuming JSON', () => {
     expect(kenari.readError(401, 'Invalid API key')).toBe('kenari 401: Invalid API key');
   });
@@ -316,6 +322,15 @@ describe('opencode-go adapter', () => {
     expect(
       opencodeGo.parseFrame(
         JSON.stringify({ choices: [{ delta: { reasoning_content: 'thinking...' } }] }),
+      ),
+    ).toEqual({ reasoning: 'thinking...' });
+
+    // The other spelling some opencode-go upstreams send for the same channel. Reading
+    // only `reasoning_content` dropped these frames whole — the model thought, the pane
+    // showed nothing, and a working consult read as hung.
+    expect(
+      opencodeGo.parseFrame(
+        JSON.stringify({ choices: [{ delta: { reasoning: 'thinking...' } }] }),
       ),
     ).toEqual({ reasoning: 'thinking...' });
 

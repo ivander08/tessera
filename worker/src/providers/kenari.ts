@@ -5,7 +5,11 @@ const ENDPOINT = 'https://kenari.id/v1/chat/completions';
 interface KenariFrame {
   error?: { message?: string };
   choices?: Array<{
-    delta?: { content?: string | null; reasoning_content?: string | null };
+    delta?: {
+      content?: string | null;
+      reasoning_content?: string | null;
+      reasoning?: string | null;
+    };
     finish_reason?: string | null;
   }>;
   usage?: {
@@ -75,7 +79,10 @@ export const kenari: Provider = {
     const out: ParsedFrame = {};
     const delta = frame.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta.length > 0) out.text = delta;
-    const reasoning = frame.choices?.[0]?.delta?.reasoning_content;
+    // Same key variance as the opencode-go adapter: accept the plain `reasoning`
+    // spelling too, or a model's thinking is dropped and the wait looks hung.
+    const reasoning =
+      frame.choices?.[0]?.delta?.reasoning_content ?? frame.choices?.[0]?.delta?.reasoning;
     if (typeof reasoning === 'string' && reasoning.length > 0) out.reasoning = reasoning;
 
     // The terminal frame repeats finish_reason with an empty delta and adds `usage`. It is

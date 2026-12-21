@@ -140,6 +140,26 @@ interface FieldChange {
 }
 
 /**
+ * How long the wait for the first token has been running.
+ *
+ * Some models think for a minute or more before their first content token and stream
+ * no thinking frames through the gateway, so before this the wait was three dots and
+ * no evidence anything was happening — readers resend, and each resend queues another
+ * silent call behind the first. Mounted only while nothing has arrived, so it starts
+ * at zero per turn and unmounts the moment prose or thinking appears.
+ */
+function WaitingElapsed() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const minutes = Math.floor(seconds / 60);
+  const rest = String(seconds % 60).padStart(2, '0');
+  return <span>Waiting on model · {minutes}:{rest}</span>;
+}
+
+/**
  * The consultant: an interview that ends in a card.
  *
  * One component serves both situations, because they are the same conversation with a
@@ -576,11 +596,14 @@ export function ConsultPanel({
         {/* Before the first token there is nothing to read, so the wait itself is drawn —
             the same three rising dots the chat uses, so a wait reads the same everywhere. */}
         {busy && pending.length === 0 && (
-          <span className="thinking" aria-label="The consultant is writing">
-            <i />
-            <i />
-            <i />
-          </span>
+          <p className="consult-working" role="status">
+            <span className="thinking" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <WaitingElapsed />
+          </p>
         )}
 
         {queue.length > 0 && !busy && (
