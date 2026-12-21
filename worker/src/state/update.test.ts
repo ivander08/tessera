@@ -456,6 +456,26 @@ describe('the clock never moves backwards', () => {
 
     expect(sent[0].system).toContain('smells');
     expect(sent[0].system).toContain('not the');
+    // The detail level is shown, not just named: models given only the dimension
+    // list drift between one bare word and a full sentence.
+    expect(sent[0].system).toContain('clear and');
+    expect(sent[0].system).toContain('light wind off the water');
+    expect(sent[0].system).toContain('heavy rain, warm and humid');
+  });
+
+  test('location is where the character is, shown with concrete examples', async () => {
+    // The stored values that prompted this were "back in their own places", "UNTAR"
+    // and "her house": scene-level answers to a character-level question, at a
+    // specificity the narrator cannot write a place from.
+    const { env, sent } = makeEnv();
+    stubProvider(sent, '{}');
+
+    await updateState(env, 'chat-1', { user: 'u', assistant: 'a' }, setupWith('auto'));
+
+    expect(sent[0].system).toContain('where the character is right now');
+    expect(sent[0].system).toContain('not where the user');
+    expect(sent[0].system).toContain("Sydney's kost");
+    expect(sent[0].system).toContain('UNTAR CS TA office, her desk, West');
   });
 });
 
