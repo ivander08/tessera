@@ -19,12 +19,39 @@ import {
   type DiagnoseFinding,
   type DiagnoseFix,
   type DiagnoseTurn,
+  type ScenePatchField,
 } from '../../src/lib/diagnoseTypes';
-import { RESPONSE_LENGTH_MAX, RESPONSE_LENGTH_MIN } from '../../src/lib/scene/setup';
+import {
+  DENSITY_OPTIONS,
+  DIALOGUE_FREQUENCY_OPTIONS,
+  MOMENTUM_OPTIONS,
+  PROSE_GUARD_OPTIONS,
+  RESPONSE_LENGTH_MAX,
+  RESPONSE_LENGTH_MIN,
+} from '../../src/lib/scene/setup';
 import type { WireMessage } from './providers/types';
 import type { ReasoningEffort } from '../../src/lib/reasoning';
 import { characterBlock, parseCard, personaBlock } from './chatConsult';
 import { renderRulesBlock } from '../../src/lib/prompt/memoryBlock';
+
+/**
+ * The exact `scene.patch` values per enum field, from the same option lists the UI
+ * renders. One source for the prompt below and for `parseDiagnoseFix`: the prompt used
+ * to say only "the enum value otherwise", which left the model to invent plausible
+ * levels — "strict" for the prose guard, a level that does not exist — and the parser
+ * accepted any non-empty string, so the invented fix reached the dock and died on Apply.
+ */
+const SCENE_PATCH_VALUES: Record<
+  Exclude<ScenePatchField, 'responseLength'>,
+  ReadonlySet<string>
+> = {
+  dialogueFrequency: new Set(DIALOGUE_FREQUENCY_OPTIONS.map((option) => option.value)),
+  density: new Set(DENSITY_OPTIONS.map((option) => option.value)),
+  momentum: new Set(MOMENTUM_OPTIONS.map((option) => option.value)),
+  proseGuard: new Set(PROSE_GUARD_OPTIONS.map((option) => option.value)),
+  // No exported option list: `parseSceneSetup` accepts exactly these two.
+  memoryMode: new Set(['auto', 'box']),
+};
 
 export interface DiagnoseMessage {
   role: 'user' | 'assistant';
@@ -63,7 +90,7 @@ const DIAGNOSE_SYSTEM = [
   '  * summary.edit: replace a summary’s text, for a summary that teaches the wrong thing. "id" and "content" required.',
   '  * proseBan.add: add a phrase to the prose guard’s narration bans. "phrase" required. Bans match narration verbatim, so they kill one exact construction — use them for a repeated PHRASE, never as the fix for a repeated opening SHAPE.',
   '  * rule.add is the lever for an opening shape: when replies keep opening the same way ("The <noun> …" narration, or speech led by an ellipsis), propose a boundary naming the shape to rotate away from — e.g. "Never open a reply or a paragraph with \'The …\'; rotate openings: character action, dialogue, sensation." or "Start spoken lines with a word, never an ellipsis." — with "terms" naming the recurring openers. Do not propose banning each example phrase one by one; that is whack-a-mole and the shape survives.',
-  '  * scene.patch: change one writing setting. "field" must be one of responseLength, dialogueFrequency, density, momentum, proseGuard, memoryMode. "value" is the new setting: a paragraph ceiling 1-15 for responseLength (or "off"/"noLimit"), the enum value otherwise.',
+  `  * scene.patch: change one writing setting. "field" must be one of responseLength, dialogueFrequency, density, momentum, proseGuard, memoryMode. "value" must be exactly one of: responseLength — a paragraph ceiling 1-15, or "off"/"noLimit"; dialogueFrequency — ${[...SCENE_PATCH_VALUES.dialogueFrequency].join('|')}; density — ${[...SCENE_PATCH_VALUES.density].join('|')}; momentum — ${[...SCENE_PATCH_VALUES.momentum].join('|')}; proseGuard — ${[...SCENE_PATCH_VALUES.proseGuard].join('|')} ("button" = a Fix prose button on each reply, "auto" = a corrected swipe queued after each reply; there is no "strict" level, and auto-applying fixes is a separate toggle a scene.patch cannot set); memoryMode — auto|box. Any other value is invalid and is dropped.`,
   '- The reader approves every fix. You never apply one.',
   '',
   `# Output
@@ -821,7 +848,8 @@ export function parseDiagnoseFix(value: unknown): DiagnoseFix | null {
         return null;
       }
       const value = asString(record.value).trim();
-      if (value.length === 0) return null;
+      const allowed = SCENE_PATCH_VALUES[field as Exclude<ScenePatchField, 'responseLength'>];
+      if (!allowed.has(value)) return null;
       return {
         kind: 'scene.patch',
         field: field as (typeof SCENE_PATCH_FIELDS)[number],

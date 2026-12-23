@@ -1512,6 +1512,14 @@ html[data-avatars="hidden"] .turn-avatar {
   color: var(--quote, var(--ink-dim));
 }
 
+/* Emphasis inside dialogue keeps its italics but takes the dialogue colour: the stress
+   is in the speaking, not in a narrator aside. `.md-em` sets its colour explicitly, so
+   inheritance alone would lose to it — this rule is what makes spoken stress read as
+   part of the line rather than darker than it. */
+.md-speech .md-em {
+  color: inherit;
+}
+
 /* A real blockquote is a whole quoted passage, so it keeps the margin and the italics
    that an inline run must not inherit. */
 .md-quote {

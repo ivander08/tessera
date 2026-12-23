@@ -239,7 +239,11 @@ function renderHtmlBlock(raw: string, key: string): ReactNode {
  * So the paragraph's inline tokens are flattened into a list of runs first, the quote
  * ranges are found across the whole flattened text, and each run is then cut at the
  * boundaries. Emphasis and every other inline style are preserved: only the text runs are
- * split, and the styled runs pass through untouched.
+ * split, and the styled runs pass through untouched — except inside a quotation, where a
+ * styled run is wrapped in the speech span instead. A stress the speaker makes
+ * ("What do you *MEAN?*") is still speech, and left bare it rendered in the narrator's
+ * emphasis colour: darker than the words around it, as if the narrator were aside-ing
+ * inside a spoken line.
  */
 
 /** One inline token's text, or null when it is not a text-bearing run. */
@@ -311,8 +315,21 @@ function renderInline(tokens: Token[], keyPrefix: string): ReactNode[] {
     }
 
     if (text === null) {
-      // A styled or non-text run: emitted whole, keeping its own rendering.
-      out.push(renderBlockInline(run.token, `${keyPrefix}-r${offset}`));
+      // A styled or non-text run: emitted whole, keeping its own rendering — unless it
+      // sits inside a quotation, where the speech colour governs it too (see the section
+      // comment above). Styled runs contribute nothing to `flat`, so `offset` is exactly
+      // where this run sits among the quoted text runs.
+      const node = renderBlockInline(run.token, `${keyPrefix}-r${offset}`);
+      const inSpeech = ranges.some((range) => range.start <= offset && offset < range.end);
+      out.push(
+        inSpeech ? (
+          <span key={`${keyPrefix}-qs${offset}`} className="md-speech">
+            {node}
+          </span>
+        ) : (
+          node
+        ),
+      );
       continue;
     }
 

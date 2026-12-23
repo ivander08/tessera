@@ -30,6 +30,36 @@ describe('parseDiagnoseFix — scene.patch', () => {
     }
   });
 
+  test('rejects invented enum levels instead of passing them to Apply', () => {
+    // The reported case: the model proposed proseGuard "strict", a level that does not
+    // exist (off | button | auto). It must die here, not in the dock.
+    for (const [field, value] of [
+      ['proseGuard', 'strict'],
+      ['memoryMode', 'strict'],
+      ['dialogueFrequency', 'loud'],
+      ['density', 'strict'],
+      ['momentum', 'strict'],
+    ] as const) {
+      expect(parseDiagnoseFix({ kind: 'scene.patch', field, value, label: 'x' })).toBeNull();
+    }
+    for (const value of ['off', 'button', 'auto']) {
+      expect(
+        parseDiagnoseFix({ kind: 'scene.patch', field: 'proseGuard', value, label: 'x' }),
+      ).toMatchObject({ field: 'proseGuard', value });
+    }
+    expect(
+      parseDiagnoseFix({ kind: 'scene.patch', field: 'memoryMode', value: 'box', label: 'x' }),
+    ).toMatchObject({ field: 'memoryMode', value: 'box' });
+    expect(
+      parseDiagnoseFix({
+        kind: 'scene.patch',
+        field: 'momentum',
+        value: 'driving',
+        label: 'x',
+      }),
+    ).toMatchObject({ field: 'momentum', value: 'driving' });
+  });
+
   test('still accepts enum strings for the other fields', () => {
     expect(
       parseDiagnoseFix({ kind: 'scene.patch', field: 'density', value: 'light', label: 'x' }),

@@ -120,6 +120,7 @@ describe('Markdown speech', () => {
   const spans = (content: string): string[] =>
     [...render(content).matchAll(/<span class="md-speech">([\s\S]*?)<\/span>/g)].map((m) =>
       m[1]
+        .replace(/<[^>]+>/g, '')
         .replace(/&quot;/g, '"')
         .replace(/&#x27;/g, "'")
         .replace(/&amp;/g, '&'),
@@ -140,9 +141,10 @@ describe('Markdown speech', () => {
 
   test('marks a quotation that spans an emphasis run', () => {
     // The regression: the pair crosses a token boundary. Both halves are marked, and the
-    // emphasised word between them is left to the `<em>` that owns it.
+    // emphasised word between them sits in its own speech span around the `<em>`.
     expect(spans('He said "nothing but *my* time" and left.')).toEqual([
       '"nothing but ',
+      'my',
       ' time"',
     ]);
     expect(text('He said "nothing but *my* time" and left.')).toBe(
@@ -153,6 +155,7 @@ describe('Markdown speech', () => {
   test('marks a quotation that spans a strong run', () => {
     expect(spans('He said "this is **very** important" and left.')).toEqual([
       '"this is ',
+      'very',
       ' important"',
     ]);
   });
@@ -162,6 +165,19 @@ describe('Markdown speech', () => {
     const html = render('He said "nothing but *my* time" and left.');
     expect(html).toContain('<em');
     expect(html).toContain('my');
+  });
+
+  test('wraps emphasis inside a quotation in the speech span', () => {
+    // Spoken stress takes the dialogue colour (see `.md-speech .md-em`), not the
+    // narrator's darker emphasis colour.
+    const html = render('He snapped, "What do you *MEAN?!* — nothing."');
+    expect(html).toContain('<span class="md-speech"><em class="md-em">MEAN?!</em></span>');
+  });
+
+  test('leaves emphasis outside a quotation in the emphasis colour', () => {
+    const html = render('*What?* She blinked.');
+    expect(html).not.toContain('md-speech');
+    expect(html).toContain('<em class="md-em">What?</em>');
   });
 
   test('marks both quotations when one line holds two', () => {
