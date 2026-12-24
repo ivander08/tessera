@@ -164,6 +164,55 @@ describe('fetchProviderRequest — opencode-go reasoning ladder', () => {
     }
   });
 
+  test('keeps an explicit effort (consult High) after the model is locked to default thinking', async () => {
+    const original = globalThis.fetch;
+    const sent: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      sent.push(body);
+      // The destination only refuses requests that try to turn thinking off.
+      if (body.reasoning_effort === 'none') {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message:
+                'Upstream request failed: [unsupported_value] Thinking cannot be disabled for this model.',
+            },
+          }),
+          { status: 400 },
+        );
+      }
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    try {
+      // First, the chat path: reasoning off gets refused, retried without the key, and locked.
+      const off = await fetchProviderRequest(
+        opencodeGo,
+        'consult-effort-model',
+        URL,
+        initFor('consult-effort-model', 'none'),
+      );
+      expect(off.status).toBe(200);
+      expect(sent.map((body) => body.reasoning_effort)).toEqual(['none', undefined]);
+
+      // Then the consult path: an explicit High is a legitimate request and must still be
+      // sent verbatim — the lock is about "cannot disable", never about "cannot think".
+      sent.length = 0;
+      const high = await fetchProviderRequest(
+        opencodeGo,
+        'consult-effort-model',
+        URL,
+        initFor('consult-effort-model', 'high'),
+      );
+      expect(high.status).toBe(200);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].reasoning_effort).toBe('high');
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   test('leaves unrelated 400s, other statuses, and other providers alone', async () => {
     const original = globalThis.fetch;
     let calls = 0;
