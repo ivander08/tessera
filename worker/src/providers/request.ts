@@ -24,6 +24,17 @@ const EFFORT_RANK: Record<string, number> = {
 const learnedEfforts = new Map<string, string[]>();
 
 /**
+ * Models whose destination refuses to have thinking turned off at all, in its own
+ * dialect: `[unsupported_value] Thinking cannot be disabled for this model.` No ladder
+ * is named in that refusal — the only remedy is omitting `reasoning_effort` entirely
+ * and letting the model think at its default. Keyed like `learnedEfforts`.
+ */
+const thinkingLocked = new Set<string>();
+
+/** Savant-shaped refusal of a disabled-thinking request. */
+const THINKING_CANNOT_DISABLE = /thinking cannot be disabled/i;
+
+/**
  * The nearest rung a model accepts for the effort asked for.
  *
  * `off` arrives as "none"; a model whose ladder carries no off rung (muse-ember-1.1
@@ -89,6 +100,11 @@ function parseUnsupportedEffort(text: string): UnsupportedEffort | null {
  * The ladder is remembered per model so later requests start on an allowed value
  * directly — one wasted round-trip per model per process, not one per call.
  *
+ * A second refusal shape carries no ladder: a destination whose thinking cannot be
+ * disabled at all (`[unsupported_value] Thinking cannot be disabled for this model.`).
+ * There the retry omits `reasoning_effort` instead of remapping it, and that too is
+ * remembered per model.
+ *
  * Every other failure and every other provider passes straight through untouched.
  */
 export async function fetchProviderRequest(
@@ -110,6 +126,9 @@ export async function fetchProviderRequest(
     if (mapped === null) delete body.reasoning_effort;
     else body.reasoning_effort = mapped;
   }
+  if (thinkingLocked.has(key) && body.reasoning_effort === 'none') {
+    delete body.reasoning_effort;
+  }
 
   const send = (payload: Record<string, unknown>) =>
     fetch(url, { ...init, body: JSON.stringify(payload) });
@@ -124,7 +143,17 @@ export async function fetchProviderRequest(
     return first;
   }
   const rejected = parseUnsupportedEffort(text);
-  if (!rejected) return first;
+  if (!rejected) {
+    // Savant-shaped refusal: no ladder to remap onto, only "do not ask me to turn
+    // thinking off". Retry once with the parameter omitted — the destination's own
+    // default — and remember, so later calls skip the wasted 400.
+    if (body.reasoning_effort === 'none' && THINKING_CANNOT_DISABLE.test(text)) {
+      thinkingLocked.add(key);
+      delete body.reasoning_effort;
+      return send(body);
+    }
+    return first;
+  }
 
   learnedEfforts.set(key, rejected.supported);
   const mapped = nearestEffort(String(body.reasoning_effort), rejected.supported);

@@ -117,6 +117,53 @@ describe('fetchProviderRequest — opencode-go reasoning ladder', () => {
     }
   });
 
+  test('omits reasoning_effort for a model whose thinking cannot be disabled, and remembers it', async () => {
+    const original = globalThis.fetch;
+    const sent: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      // The destination refuses the request only while thinking is being turned off;
+      // with no reasoning_effort key at all it answers at its own default.
+      if (!('reasoning_effort' in sent[sent.length - 1])) {
+        return new Response('{}', { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          error: {
+            message:
+              'Upstream request failed: [unsupported_value] Thinking cannot be disabled for this model.',
+          },
+        }),
+        { status: 400 },
+      );
+    }) as unknown as typeof fetch;
+
+    try {
+      const res = await fetchProviderRequest(
+        opencodeGo,
+        'savant-1.5',
+        URL,
+        initFor('savant-1.5', 'none'),
+      );
+      expect(res.status).toBe(200);
+      expect(sent.map((body) => body.reasoning_effort)).toEqual(['none', undefined]);
+
+      // Remembered: the next request omits the parameter from the start — no 400 spent.
+      sent.length = 0;
+      const again = await fetchProviderRequest(
+        opencodeGo,
+        'savant-1.5',
+        URL,
+        initFor('savant-1.5', 'none'),
+      );
+      expect(again.status).toBe(200);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].reasoning_effort).toBeUndefined();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   test('leaves unrelated 400s, other statuses, and other providers alone', async () => {
     const original = globalThis.fetch;
     let calls = 0;
