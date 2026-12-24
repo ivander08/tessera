@@ -275,8 +275,9 @@ export async function complete(
   },
 ): Promise<CompletionResult> {
   const settings = opts.settings ?? (await loadEffectiveSettings(env, null));
-  const ceiling = settings.cheapMaxTokens > 0 ? settings.cheapMaxTokens : DEFAULT_SIDE_CHANNEL_MAX_TOKENS;
-  let budget = Math.min(opts.maxTokens ?? 1024, ceiling);
+  const requested = opts.maxTokens ?? 1024;
+  const ceiling = sideChannelCeiling(settings, requested);
+  let budget = Math.min(requested, ceiling);
 
   for (let attempt = 0; ; attempt += 1) {
     const { provider, model, url, init } = await prepare(env, { ...opts, settings, maxTokens: budget });
@@ -341,8 +342,9 @@ export async function streamCheap(
   onDelta?: (text: string) => void,
 ): Promise<CompletionResult> {
   const settings = opts.settings ?? (await loadEffectiveSettings(env, null));
-  const ceiling = settings.cheapMaxTokens > 0 ? settings.cheapMaxTokens : DEFAULT_SIDE_CHANNEL_MAX_TOKENS;
-  let budget = Math.min(opts.maxTokens ?? 1024, ceiling);
+  const requested = opts.maxTokens ?? 1024;
+  const ceiling = sideChannelCeiling(settings, requested);
+  let budget = Math.min(requested, ceiling);
 
   // Whether anything reached the caller. An escalation is only safe when nothing has, or the
   // retry would make the reader watch the same answer begin again.
@@ -462,6 +464,23 @@ async function readResponse(
 const DEFAULT_SIDE_CHANNEL_MAX_TOKENS = 4096;
 
 /**
+ * The output ceiling for one side-channel call.
+ *
+ * A preset's `cheapMaxTokens` is the ceiling when it sets one. When it does not, the
+ * transport's own 4096 applies as a floor for small background jobs — but it must not
+ * clamp a call that explicitly asked for more. The consultants ask for 8192 because a
+ * whole-card reply does not fit in 4096; clamping them to the background default made
+ * every consult fail with "used all 4096 tokens without producing an answer" on a model
+ * that reasons before answering — observed on SubQ Savant 1.5 at reasoning High, where
+ * the hidden reasoning consumed the whole 4096 and no text was ever produced.
+ */
+function sideChannelCeiling(settings: ChatSettings, requested: number): number {
+  return settings.cheapMaxTokens > 0
+    ? settings.cheapMaxTokens
+    : Math.max(DEFAULT_SIDE_CHANNEL_MAX_TOKENS, requested);
+}
+
+/**
  * Whether a reply is a reasoning model eating the allowance rather than an answer.
  *
  * Only the shape counts: empty content AND the provider reporting the length cap. An
@@ -483,7 +502,7 @@ function assertAnswered(result: CompletionResult, model: string, maxTokens: numb
   if (result.text.trim().length === 0 && result.finishReason === 'length') {
     throw new Error(
       `The ${model} reply used all ${maxTokens} tokens without producing an answer. ` +
-        'Raise the token budget for this call, or pick a model that does not reason ' +
+        'Raise "Cheap output budget" in the preset, or pick a model that does not reason ' +
         'before answering.',
     );
   }

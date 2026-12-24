@@ -243,7 +243,7 @@ export function PresetEditor({
           onChange={(value) => setConfig({ ...config, cheapContextBudget: value })}
         />
         <ConfigNumber
-          label="Cheap output budget (0 for 4096)"
+          label="Cheap output budget (0 for default)"
           value={config.cheapMaxTokens}
           onChange={(value) => setConfig({ ...config, cheapMaxTokens: value })}
         />
@@ -251,7 +251,9 @@ export function PresetEditor({
           How much the side channel may write in one reply. The consultant returns a whole card
           when it rebuilds one, which is thousands of tokens — measured on a 2,000-token card,
           the old fixed 4,096 spent the whole allowance on one field and answered with nothing.
-          Raise this if a rewrite comes back empty, lower it to keep memory work cheap.
+          Zero uses each call&rsquo;s own request as the ceiling (4,096 for background work, 8,192
+          for the consultants). Raise this if a rewrite comes back empty, lower it to keep memory
+          work cheap.
         </p>
         <label className="flex min-h-10 items-center gap-3">
           <input

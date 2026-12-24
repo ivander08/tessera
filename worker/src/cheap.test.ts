@@ -344,6 +344,29 @@ describe('the side-channel output ceiling', () => {
     );
   });
 
+  test('an explicit request above 4096 is honored when no ceiling is configured', async () => {
+    // The consultants ask for 8,192 because a whole-card reply does not fit in 4,096.
+    // With the preset left at 0 ("the call's own default"), the background 4,096 floor
+    // must not clamp them: on a model that reasons before answering, the hidden reasoning
+    // spent the whole 4,096 and the reply was empty ("used all 4096 tokens without
+    // producing an answer"). Observed on SubQ Savant 1.5 at reasoning High.
+    const env = await configuredEnv();
+    await withFetch(
+      () => bufferedReply('{"ok":true}', 'stop'),
+      async (sent) => {
+        await complete(env, { user: 'u', json: true, maxTokens: 8192 });
+        expect(sent[0].max_tokens).toBe(8192);
+      },
+    );
+    await withFetch(
+      () => streamedReply(['{"ok":true}'], 'stop'),
+      async (sent) => {
+        await streamCheap(env, { messages: [{ role: 'user', content: 'u' }], maxTokens: 8192 });
+        expect(sent[0].max_tokens).toBe(8192);
+      },
+    );
+  });
+
   test('escalation climbs to the configured ceiling, not to 4096', async () => {
     const env = await configuredEnv([{ key: 'cheapMaxTokens', value: '16384' }]);
     const budgets: number[] = [];
