@@ -1742,6 +1742,31 @@ ul.md-list {
   margin-left: 10px;
 }
 
+/* Phones are the primary surface: at 390px the FF title (1.15em, letterspaced caps)
+   wraps and the badge pill breaks mid-word. Shrink the summary a notch and keep the
+   badge on one line; below ~340px the title may still wrap, which is the graceful
+   degradation. */
+@media (max-width: 480px) {
+  .ff-rpg-summary {
+    font-size: 0.95em !important;
+  }
+
+  .ff-rpg-summary > :nth-child(2) {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 400px) {
+  .ff-rpg-summary {
+    font-size: 0.82em !important;
+  }
+
+  .ff-rpg-summary > :nth-child(2) {
+    white-space: normal;
+    font-size: 9px !important;
+  }
+}
+
 .md-rich-html > details {
   font-family: var(--font-ui);
   font-size: 0.86em;
