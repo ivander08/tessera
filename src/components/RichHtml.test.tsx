@@ -175,7 +175,7 @@ describe('RichHtml rendering', () => {
     expect(html).toContain('padding:8px 12px');
   });
 
-  test('renders the RPG Mode HUD as a collapsible details, dropping the LATEST pill', () => {
+  test('renders the RPG Mode HUD as a collapsed-by-default details, dropping the LATEST pill', () => {
     const html = renderRich(
       '<div style="background:#11111b;padding:12px;">' +
         '<div><span>⚔️ Tactical Choices // RPG Mode</span><span>D&D SIM</span></div>' +
@@ -186,11 +186,20 @@ describe('RichHtml rendering', () => {
         '</div>',
     );
     expect(html).toContain('<details');
+    expect(html).not.toContain('<details open');
     expect(html).toContain('ff-rpg-summary');
     expect(html).toContain('Tactical Choices // RPG Mode');
     expect(html).toContain('Discuss');
     expect(html).toContain('Offer to submit it.');
     expect(html).not.toContain('LATEST');
+  });
+
+  test('the HUD header row alone does not become a nested details', () => {
+    const html = renderRich(
+      '<div><span>⚔️ Tactical Choices // RPG Mode</span><span>D&D SIM</span></div>',
+    );
+    expect(html).not.toContain('<details');
+    expect(html).toContain('Tactical Choices // RPG Mode');
   });
 
   test('clamps relationship card spacing to the lust card scale', () => {

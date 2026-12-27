@@ -708,16 +708,26 @@ function nodeTextOf(node: RichHtmlNode): string {
  * "TACTICAL CHOICES // RPG MODE" header, a divider, one card per choice and a LATEST
  * pill. Rendered as authored it cannot be collapsed, unlike every Internal States
  * section beside it. Recognised by its fixed header text — the one string the script
- * guarantees — and re-emitted as a `<details>` whose summary is that header row, open
- * by default so the choices stay visible until the reader folds them away. The LATEST
- * pill is dropped: the disclosure chevron takes its affordance.
+ * guarantees — and re-emitted as a `<details>` whose summary is that header row,
+ * collapsed by default like the Internal States sections beside it: expanded, six
+ * choice cards push the actual reply off-screen. The LATEST pill is dropped: the
+ * disclosure chevron takes its affordance.
  */
 function isRpgHud(node: RichHtmlNodeElement): boolean {
   if (node.tag !== 'div') return false;
   // The script authors the title in mixed case and uppercases it with CSS, so the
   // rendered caps in a screenshot never appear in the text itself.
   const text = nodeTextOf(node).toUpperCase();
-  return text.includes('TACTICAL CHOICES') && text.includes('RPG MODE');
+  if (!text.includes('TACTICAL CHOICES') || !text.includes('RPG MODE')) return false;
+  // Only the outermost container qualifies: the header row inside it carries the same
+  // title text, and transforming it too nested a second <details> in the summary and
+  // hid the title as that inner one's collapsed body. The container has the header
+  // row plus choice cards (and the LATEST pill) — at least three element children,
+  // the header row first.
+  const elements = node.children.filter((child) => child.type === 'element');
+  if (elements.length < 3) return false;
+  const first = elements[0];
+  return first.type === 'element' && nodeTextOf(first).toUpperCase().includes('TACTICAL CHOICES');
 }
 
 function renderRpgHud(
@@ -736,7 +746,7 @@ function renderRpgHud(
     return text !== '' && text !== 'LATEST';
   });
   return (
-    <details key={key} style={clampCardSpacing(node)} open>
+    <details key={key} style={clampCardSpacing(node)}>
       <summary className="ff-rpg-summary" style={header.style}>
         {renderNodes(trimBlockChildren(header.children), `${key}-sum`)}
       </summary>
