@@ -632,13 +632,71 @@ function clampCardSpacing(node: RichHtmlNodeElement): CSSProperties {
   if (node.tag !== 'div') return node.style;
   const style = { ...node.style } as Record<string, string>;
   if (style.padding === '15px') {
+    // The relationship card, mirroring the lust card beside it: same padding and
+    // bottom margin, plus the lust card's thick accent edge in this card's theme
+    // colour (teal for a positive bond, pink for a hostile one — told apart by the
+    // bond bar's gradient, the one declaration that differs between the two scripts).
     style.padding = '12px 14px';
     if (style.marginBottom === '12px') style.marginBottom = '10px';
+    style.borderLeft = hasPositiveBondGradient(node)
+      ? '4px solid #94e2d5'
+      : '4px solid #f38ba8';
+  } else if (
+    style.marginBottom === '12px' &&
+    style.textAlign === 'center' &&
+    style.fontSize === '1.1em'
+  ) {
+    // The relationship card's centred "A ⟷ B" header, restyled as the lust card's
+    // left-aligned name row (1em, 0.8px tracking, 8px below).
+    style.textAlign = 'left';
+    style.fontSize = '1em';
+    style.letterSpacing = '0.8px';
+    style.marginBottom = '8px';
   } else if (style.marginBottom === '12px') {
     style.marginBottom = '8px';
   }
   if (style.gap === '12px') style.gap = '8px';
   return style as CSSProperties;
+}
+
+/**
+ * True when any descendant's authored style carries the positive-bond fill gradient.
+ *
+ * The negative script's bond bar ends #f38ba8 from #eba0ac — but the positive script's
+ * GRUDGE bar uses that same pair, so presence of #eba0ac proves nothing. The positive
+ * bond bar's #a6e3a1 end stop appears in neither grudge nor negative bars, so it is
+ * the only reliable tell.
+ */
+function hasPositiveBondGradient(node: RichHtmlNodeElement): boolean {
+  const queue: RichHtmlNode[] = [...node.children];
+  while (queue.length > 0) {
+    const next = queue.pop();
+    if (!next || next.type === 'text') continue;
+    if (Object.values(next.style).some((value) => value.includes('#a6e3a1'))) return true;
+    queue.push(...next.children);
+  }
+  return false;
+}
+
+/**
+ * Inset for a `<ul>` holding cards, mirroring the lust section's wrapper (8px 12px):
+ * the relationship card's list gets that inset so the card floats inside the section
+ * exactly like the lust card, while a lust card's own list loses the Stack Bullets
+ * indent it would otherwise double with its wrapper's. Text lists (Physics) untouched.
+ */
+function cardListStyle(node: RichHtmlNodeElement): CSSProperties {
+  if (node.tag !== 'ul') return node.style;
+  const childDivs = node.children.filter(
+    (child): child is RichHtmlNodeElement =>
+      child.type === 'element' && child.tag === 'div',
+  );
+  if (childDivs.some((child) => child.style.padding === '15px')) {
+    return { ...node.style, padding: '8px 12px' } as CSSProperties;
+  }
+  if (childDivs.some((child) => child.style.padding === '12px 14px')) {
+    return { ...node.style, paddingLeft: '0px' } as CSSProperties;
+  }
+  return node.style;
 }
 
 function nodeTextOf(node: RichHtmlNode): string {
@@ -703,7 +761,7 @@ function renderElement(node: RichHtmlNodeElement, key: string): ReactNode {
   if (isRpgHud(node)) return renderRpgHud(node, children, key);
 
   const rendered = renderNodes(children, `${key}-c`);
-  const style = clampCardSpacing(node);
+  const style = node.tag === 'ul' ? cardListStyle(node) : clampCardSpacing(node);
 
   switch (node.tag) {
     case 'details':

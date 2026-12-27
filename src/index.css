@@ -1724,13 +1724,6 @@ ul.md-list {
   margin-bottom: 10px;
 }
 
-/* Relationship/lust cards reach the renderer wrapped in a Stack Bullets `<ul>` whose
-   15px indent shoves the card right of the section edge — the lust card (no wrapper)
-   sits flush. Drop the indent where a list holds block cards. */
-.md-rich-html ul:has(> div) {
-  padding-left: 0 !important;
-}
-
 /* The RPG HUD summary is a flex row (title … D&D SIM badge) and the disclosure chevron
    is a third flex item: with space-between it strands the badge mid-row. Pin the
    badge next to the chevron at the right edge instead. */

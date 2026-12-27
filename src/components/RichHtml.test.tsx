@@ -167,6 +167,14 @@ describe('RichHtml rendering', () => {
     expect(html).toContain('>B<');
   });
 
+  test('a hostile bond card gets the pink accent, and its list gets the lust inset', () => {
+    const html = renderRich(
+      '<ul style="margin:0;padding-left:15px;"><div style="padding:15px;margin-bottom:12px;"><div style="background:linear-gradient(90deg,#eba0ac,#f38ba8);">BOND: -3</div></div></ul>',
+    );
+    expect(html).toContain('border-left:4px solid #f38ba8');
+    expect(html).toContain('padding:8px 12px');
+  });
+
   test('renders the RPG Mode HUD as a collapsible details, dropping the LATEST pill', () => {
     const html = renderRich(
       '<div style="background:#11111b;padding:12px;">' +
@@ -187,11 +195,15 @@ describe('RichHtml rendering', () => {
 
   test('clamps relationship card spacing to the lust card scale', () => {
     const html = renderRich(
-      '<div style="padding:15px;margin-bottom:12px;"><div style="text-align:center;margin-bottom:12px;">A ⟷ B</div><div style="display:flex;flex-direction:column;gap:12px;"><span>BOND: 2</span></div></div>',
+      '<div style="padding:15px;margin-bottom:12px;"><div style="text-align:center;font-size:1.1em;margin-bottom:12px;">A ⟷ B</div><div style="display:flex;flex-direction:column;gap:12px;"><div style="background:linear-gradient(90deg,#94e2d5,#a6e3a1);">BOND: 2</div></div></div>',
     );
-    // Lust card: padding 12px 14px, margin-bottom 10px, header margin 8px.
+    // Lust card: padding 12px 14px, margin-bottom 10px, header margin 8px, thick
+    // accent left edge, left-aligned 1em name row.
     expect(html).toContain('padding:12px 14px');
     expect(html).toContain('margin-bottom:10px');
+    expect(html).toContain('border-left:4px solid #94e2d5');
+    expect(html).toContain('text-align:left');
+    expect(html).toContain('font-size:1em');
     expect(html).toContain('margin-bottom:8px');
     expect(html).toContain('gap:8px');
     expect(html).not.toContain('15px');
