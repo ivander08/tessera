@@ -621,17 +621,22 @@ function renderNodes(nodes: RichHtmlNode[], keyPrefix: string): ReactNode[] {
 }
 
 /**
- * Relationship/lust cards carry FF's airy authored spacing inline (15px padding, 12px
- * margins and gaps) while every text section around them sits tight — the cards read as
- * holes in the panel. Clamp those exact values on divs to a compact scale; all other
- * declarations pass through untouched, and a future FF spacing change simply misses the
- * clamp instead of breaking.
+ * Relationship cards carry airier authored spacing than the lust cards beside them
+ * (15px padding, 12px margins/gaps vs the lust card's 12px 14px padding, 10px bottom
+ * margin, 8px header margin). Mirror the lust values onto the relationship card — it
+ * is the same visual object — and map the remaining 12px margins/gaps (card header,
+ * bar rows) to the lust scale (8px). All other declarations pass through untouched,
+ * and a future FF spacing change simply misses the clamp instead of breaking.
  */
 function clampCardSpacing(node: RichHtmlNodeElement): CSSProperties {
   if (node.tag !== 'div') return node.style;
   const style = { ...node.style } as Record<string, string>;
-  if (style.marginBottom === '12px') style.marginBottom = '6px';
-  if (style.padding === '15px') style.padding = '10px';
+  if (style.padding === '15px') {
+    style.padding = '12px 14px';
+    if (style.marginBottom === '12px') style.marginBottom = '10px';
+  } else if (style.marginBottom === '12px') {
+    style.marginBottom = '8px';
+  }
   if (style.gap === '12px') style.gap = '8px';
   return style as CSSProperties;
 }
@@ -674,7 +679,7 @@ function renderRpgHud(
   });
   return (
     <details key={key} style={clampCardSpacing(node)} open>
-      <summary style={header.style}>
+      <summary className="ff-rpg-summary" style={header.style}>
         {renderNodes(trimBlockChildren(header.children), `${key}-sum`)}
       </summary>
       {renderNodes(trimBlockChildren(bodyChildren), `${key}-body`)}

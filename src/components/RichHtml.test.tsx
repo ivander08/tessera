@@ -178,18 +178,21 @@ describe('RichHtml rendering', () => {
         '</div>',
     );
     expect(html).toContain('<details');
+    expect(html).toContain('ff-rpg-summary');
     expect(html).toContain('Tactical Choices // RPG Mode');
     expect(html).toContain('Discuss');
     expect(html).toContain('Offer to submit it.');
     expect(html).not.toContain('LATEST');
   });
 
-  test('clamps relationship card spacing to the compact scale', () => {
+  test('clamps relationship card spacing to the lust card scale', () => {
     const html = renderRich(
-      '<div style="padding:15px;margin-bottom:12px;"><div style="display:flex;flex-direction:column;gap:12px;"><span>BOND: 2</span></div></div>',
+      '<div style="padding:15px;margin-bottom:12px;"><div style="text-align:center;margin-bottom:12px;">A ⟷ B</div><div style="display:flex;flex-direction:column;gap:12px;"><span>BOND: 2</span></div></div>',
     );
-    expect(html).toContain('padding:10px');
-    expect(html).toContain('margin-bottom:6px');
+    // Lust card: padding 12px 14px, margin-bottom 10px, header margin 8px.
+    expect(html).toContain('padding:12px 14px');
+    expect(html).toContain('margin-bottom:10px');
+    expect(html).toContain('margin-bottom:8px');
     expect(html).toContain('gap:8px');
     expect(html).not.toContain('15px');
   });
