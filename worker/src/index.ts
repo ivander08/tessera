@@ -14,6 +14,7 @@ import {
   applyPresetRoute,
   chatPresetRoute,
   duplicatePresetRoute,
+  importPresetRoute,
   presetRoute,
   presetsRoute,
 } from './api/presets';
@@ -261,6 +262,7 @@ async function route(req: Request, env: Env, url: URL, ctx: ExecutionContext): P
 
   if (path === '/api/presets') return presetsRoute(req, env);
 
+  if (path === '/api/presets/import' && method === 'POST') return importPresetRoute(req, env);
   if (path === '/api/presets/duplicate' && method === 'POST') return duplicatePresetRoute(req, env);
   if (path === '/api/preset/apply' && method === 'POST') return applyPresetRoute(req, env);
 

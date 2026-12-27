@@ -3,8 +3,14 @@ import { apiJson } from '../lib/api';
 import type { ModelInfo } from '../lib/apiTypes';
 import { messageOf, useAsync, useUnsavedGuard } from '../lib/hooks';
 import { PROVIDERS } from '../lib/providers';
-import type { PresetConfig } from '../lib/presets/presetConfig';
+import {
+  PRESET_REASONING_EFFORTS,
+  type PresetConfig,
+  type PresetReasoningEffort,
+} from '../lib/presets/presetConfig';
+import { applyGlmFlashProfile } from '../lib/presets/ffImport';
 import { KnobEditor } from './KnobEditor';
+import { PromptListEditor } from './PromptListEditor';
 import { useToast } from './Toast';
 
 /** One preset, as `/api/presets/:id` returns it. */
@@ -26,6 +32,8 @@ export interface PresetSummary {
   updated_at: number;
   /** `json_each` count over the stored knob map. */
   knob_count: number;
+  /** `json_array_length` over `config.prompts`; 0 for an authored preset. */
+  prompt_count?: number;
   /** SQLite 0/1, not a boolean — the column is an `(x IS NOT NULL)` expression. */
   has_config: number;
 }
@@ -106,6 +114,13 @@ export function PresetEditor({
         : Promise.resolve([]),
     [config.cheapProvider],
   );
+
+  function applyGlmProfile() {
+    const applied = applyGlmFlashProfile(config);
+    setConfig(applied.config);
+    setKnobsJson(JSON.stringify(applied.knobs));
+    toast.success('GLM-5.3 Flash profile applied. Save the preset to keep it.');
+  }
 
   async function save() {
     setBusy(true);
@@ -265,8 +280,35 @@ export function PresetEditor({
             <span>Let the narrator model reason</span>
             <span className="form-hint">
               Off by default. A scene has no place to show a reasoning trace, so thinking is
-              latency and output tokens spent on nothing.
+              latency and output tokens spent on nothing. Prompt-list presets such as
+              Freaky Frankenstein expect this ON.
             </span>
+          </span>
+        </label>
+        <label className="block space-y-1">
+          <span className="text-[var(--text-xs)] text-[var(--ink-dim)]">
+            Narrator reasoning effort
+          </span>
+          <select
+            className="field"
+            value={config.reasoningEffort ?? ''}
+            onChange={(event) =>
+              setConfig({
+                ...config,
+                reasoningEffort: event.target.value as PresetReasoningEffort,
+              })
+            }
+          >
+            {PRESET_REASONING_EFFORTS.map((entry) => (
+              <option key={entry.value} value={entry.value}>
+                {entry.label}
+              </option>
+            ))}
+          </select>
+          <span className="form-hint">
+            Only used when reasoning is on. GLM-5.3 Flash accepts low, high and max (Z.AI
+            defaults to max; High is the Freaky Frankenstein recommendation for non-Argon
+            models).
           </span>
         </label>
       </section>
@@ -275,6 +317,31 @@ export function PresetEditor({
         <h3 className="text-[var(--text-sm)] font-semibold uppercase tracking-wide text-[var(--ink-dim)]">
           Prompt structure
         </h3>
+        {config.prompts && config.prompts.length > 0 && (
+          <div className="space-y-3">
+            <PromptListEditor
+              prompts={config.prompts}
+              order={config.promptOrder ?? []}
+              onChange={(promptOrder) => setConfig({ ...config, promptOrder })}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn quiet min-h-10" onClick={applyGlmProfile}>
+                Apply GLM-5.3 Flash profile
+              </button>
+              <span className="form-hint" style={{ margin: 0 }}>
+                Sets opencode-go · glm-5.3-flash, 0.9 / 0.95, reasoning high, 16k output,
+                128k context, Gemini blocks off, Freaky Mode + Icebreaker + Post-History on.
+                {typeof config.regexScripts?.length === 'number' &&
+                  ` ${config.regexScripts.length} regex scripts attached.`}
+              </span>
+            </div>
+            <p className="form-hint" style={{ marginTop: 0 }}>
+              This preset carries a prompt list: the System prompt and Pre-history
+              instructions below are not used — the list's own markers place the character
+              card, persona and chat history.
+            </p>
+          </div>
+        )}
 
         <ConfigText
           label="Author's note"

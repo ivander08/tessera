@@ -44,6 +44,11 @@ function settings(over: Partial<EffectiveSettings> = {}): EffectiveSettings {
     presetSystemPrompt: '',
     presetImpersonation: '',
     presetPreHistory: '',
+    presetPrompts: [],
+    presetPromptOrder: [],
+    presetRegexScripts: [],
+    presetReasoningEffort: '',
+    presetProseBans: [],
     ...over,
   };
 }

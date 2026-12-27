@@ -1076,3 +1076,127 @@ describe('learn from accepted repairs, next-turn steer, auto-apply', () => {
     expect(rows[0].active).toBe(1);
   });
 });
+
+describe('prompt-list presets (Freaky Frankenstein)', () => {
+  const FF_PRESET_CONFIG = {
+    prompts: [
+      {
+        identifier: 'main',
+        name: 'Main Prompt',
+        role: 'system',
+        content: '<sys>GM</sys>',
+        systemPrompt: true,
+        injectionPosition: 0,
+        injectionDepth: 4,
+        injectionOrder: 100,
+        marker: false,
+      },
+    ],
+    promptOrder: [{ identifier: 'main', enabled: true }],
+    proseBans: ['velvet thunder'],
+    maxTokens: 1024,
+    contextSize: 16384,
+  };
+
+  function attachFFPreset(db: Database, chatId: string): void {
+    exec(
+      db,
+      `INSERT INTO presets (id, name, knobs_json, config_json, created_at, updated_at)
+       VALUES ('preset-ff', 'FF', '{}', ?, 0, 0)
+       ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json`,
+      JSON.stringify(FF_PRESET_CONFIG),
+    );
+    exec(db, 'UPDATE chats SET preset_id = ? WHERE id = ?', 'preset-ff', chatId);
+  }
+
+  const MACHINE_BLOCK = [
+    '<!-- GFX_START -->',
+    '<internal_states>',
+    '<details>',
+    '  <summary>🎬 INTERNAL STATES</summary>',
+    '  - <b>Ada</b> | One.',
+    '  - <b>Ada</b> | Two.',
+    '  - <b>Ada</b> | Three.',
+    '</details>',
+    '</internal_states>',
+    '<!-- GFX_END -->',
+  ].join('\n');
+
+  test('applies the preset prose bans, skips craft ceilings and ignores the machine block', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db, 'chat-ff');
+    attachFFPreset(db, chatId);
+    // responseLength 1 / silent would reject this reply for length and dialogue lines
+    // if Tessera's own craft ceilings were applied while FF is running.
+    useSetup(db, chatId, 'button', 1, 'silent', 'dynamic');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm-ff',
+      [
+        'Velvet thunder rolled over the roof.',
+        '',
+        '"One," she said.',
+        '',
+        '"Two," she said.',
+        '',
+        '"Three," she said.',
+        '',
+        MACHINE_BLOCK,
+      ].join('\n'),
+    );
+
+    const inspection = await inspectReply(env, chatId, messageId);
+    expect(inspection.violations.map((v) => v.kind)).toEqual(['banned']);
+    expect(inspection.violations[0].detail).toContain('velvet thunder');
+    expect(inspection.violations.some((v) => v.snippet.includes('INTERNAL STATES'))).toBe(false);
+  });
+
+  test('without a prompt-list preset the same reply trips the craft ceilings and has no preset bans', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db, 'chat-no-ff');
+    useSetup(db, chatId, 'button', 1, 'silent', 'dynamic');
+    const messageId = seedMessage(
+      db,
+      chatId,
+      'm-no-ff',
+      [
+        'Velvet thunder rolled over the roof.',
+        '',
+        '"One," she said.',
+        '',
+        '"Two," she said.',
+        '',
+        '"Three," she said.',
+      ].join('\n'),
+    );
+
+    const inspection = await inspectReply(env, chatId, messageId);
+    const kinds = inspection.violations.map((v) => v.kind);
+    expect(kinds).toContain('length');
+    expect(kinds).toContain('dialogueLines');
+    expect(kinds).not.toContain('banned');
+  });
+
+  test('repair sends only prose and restores the machine block verbatim', async () => {
+    const { env, db } = await configured();
+    const chatId = seedChat(db, 'chat-ff-repair');
+    attachFFPreset(db, chatId);
+    useSetup(db, chatId, 'button', 5, 'often', 'dynamic');
+    const original = `Her jaw works. "You asked." She waits by the door.\n\n${MACHINE_BLOCK}`;
+    const messageId = seedMessage(db, chatId, 'm-ff-repair', original);
+
+    await withReply(
+      'She sets the knife down and looks at the door. "You asked." She waits by the door.',
+      async (sent) => {
+        const result = await repairReply(env, chatId, messageId, { activate: false });
+        expect(result.repaired).toBeDefined();
+        expect(result.repaired!.startsWith('She sets the knife down')).toBe(true);
+        expect(result.repaired!.endsWith(MACHINE_BLOCK)).toBe(true);
+        // The repair model never sees the machine block.
+        expect(JSON.stringify(sent)).not.toContain('internal_states');
+        expect(JSON.stringify(sent)).not.toContain('GFX_START');
+      },
+    );
+  });
+});

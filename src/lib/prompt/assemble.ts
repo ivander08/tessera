@@ -29,7 +29,11 @@ export type TokenCounter = (messages: WireMessage[]) => number;
  *   8. system      — stateBlock, if present       (M5)
  *   9. system      — loreBlock, if present        (keyword lorebook)
  *   9. system      — authorsNote, if present
- *  10. user        — userMessage
+ *   10. user        — userMessage
+ *   11. presetTail  — depth-0 in-chat injections and after-history prompts, if any
+ *
+ * When `presetHead` is defined, it replaces steps 1-5c: a prompt-list preset (Freaky
+ * Frankenstein / SillyTavern) names where each block goes through its own markers.
  *
  * Everything before `tailStart` is the cacheable prefix. Providers cache from
  * position 0 only, so the prefix must be byte-identical between turns N and N+1.
@@ -37,24 +41,32 @@ export type TokenCounter = (messages: WireMessage[]) => number;
 export function assemble(input: AssembleInput, countChatTokens: TokenCounter): AssembledPrompt {
   const head: WireMessage[] = [];
 
-  pushIfNonEmpty(head, 'system', input.systemPrompt);
-  pushIfNonEmpty(head, 'system', renderCharacter(input.character));
-  pushIfNonEmpty(head, 'system', input.character.mesExample);
-  if (input.persona) pushIfNonEmpty(head, 'system', renderPersona(input.persona));
+  if (input.presetHead !== undefined) {
+    // A prompt list owns the head: its markers already placed the character, persona and
+    // lorebook blocks at the positions the preset author chose.
+    for (const message of input.presetHead) {
+      pushIfNonEmpty(head, message.role, message.content);
+    }
+  } else {
+    pushIfNonEmpty(head, 'system', input.systemPrompt);
+    pushIfNonEmpty(head, 'system', renderCharacter(input.character));
+    pushIfNonEmpty(head, 'system', input.character.mesExample);
+    if (input.persona) pushIfNonEmpty(head, 'system', renderPersona(input.persona));
 
-  // Sorted by id, never by insertion order: lorebook loading order must not be able
-  // to perturb the prefix.
-  const lorebook = [...input.lorebook].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  for (const entry of lorebook) pushIfNonEmpty(head, 'system', entry.content);
+    // Sorted by id, never by insertion order: lorebook loading order must not be able
+    // to perturb the prefix.
+    const lorebook = [...input.lorebook].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (const entry of lorebook) pushIfNonEmpty(head, 'system', entry.content);
 
-  // After the lorebook and before the history: the craft instruction is the most recent
-  // thing the model reads before the conversation.
-  pushIfNonEmpty(head, 'system', input.craftBlock);
+    // After the lorebook and before the history: the craft instruction is the most recent
+    // thing the model reads before the conversation.
+    pushIfNonEmpty(head, 'system', input.craftBlock);
 
-  // The preset's pre-history instructions, last in the head — immediately before the
-  // history, which is where "pre-history" places it. Static per chat, so the cached
-  // prefix holds.
-  pushIfNonEmpty(head, 'system', input.preHistory);
+    // The preset's pre-history instructions, last in the head — immediately before the
+    // history, which is where "pre-history" places it. Static per chat, so the cached
+    // prefix holds.
+    pushIfNonEmpty(head, 'system', input.preHistory);
+  }
 
   const body: WireMessage[] = input.history.map((message) => ({
     role: message.role,
@@ -89,6 +101,15 @@ export function assemble(input: AssembleInput, countChatTokens: TokenCounter): A
   // the conversation is the assistant turn being carried forward — and an empty user
   // message is rejected outright by some providers and read as a blank prompt by others.
   pushIfNonEmpty(tail, 'user', input.tail.userMessage);
+
+  // A prompt list's after-user tail: depth-0 in-chat injections (FF's Internal States +
+  // CoT) and relative prompts listed after `chatHistory`. After the user message, like
+  // SillyTavern, and after `tailStart`, so per-turn rolls cannot disturb the prefix.
+  if (input.presetTail !== undefined) {
+    for (const message of input.presetTail) {
+      pushIfNonEmpty(tail, message.role, message.content);
+    }
+  }
 
   const messages = [...head, ...body, ...tail];
   const tailStart = head.length + body.length;

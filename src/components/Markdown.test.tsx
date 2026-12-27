@@ -93,10 +93,26 @@ describe('Markdown safety', () => {
     expect(html).toContain('rel="noreferrer noopener"');
   });
 
-  test('shows unknown inline html literally instead of interpreting it', () => {
+  test('renders allowlisted inline html as elements, and unknown tags literally', () => {
     const html = render('a <b>bold</b> word');
-    expect(html).not.toContain('<b>');
-    expect(html).toContain('&lt;b&gt;');
+    expect(html).toContain('<strong>bold</strong>');
+    expect(html).not.toContain('&lt;b&gt;');
+    const unknown = render('a <custom-tag>word</custom-tag>');
+    expect(unknown).toContain('&lt;custom-tag&gt;');
+  });
+
+  test('renders FF colored dialogue spans with sanitized styles', () => {
+    const html = render('He said, <span style="color:gold;">"You are late."</span>');
+    expect(html).toContain('<span style="color:gold">');
+    expect(html).toContain('&quot;You are late.&quot;');
+    expect(html).not.toContain('&lt;span');
+  });
+
+  test('drops unsafe CSS and event handlers from inline html', () => {
+    const html = render('<span style="color:red;background:url(https://evil.example/x.png)" onclick="alert(1)">x</span>');
+    expect(html).toContain('color:red');
+    expect(html).not.toContain('url(');
+    expect(html).not.toContain('onclick');
   });
 });
 

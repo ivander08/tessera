@@ -6,6 +6,8 @@ import { proseForMessages } from '../prose/state';
 import { getState, patchState, clearState, regenerateState } from '../state/api';
 import { chatAdvise } from '../chatAdvise';
 import type { WorldState } from '../../../src/lib/state/schema';
+import { loadEffectiveSettings } from '../effective';
+import { applyScripts, placementForRole } from '../../../src/lib/presets/regexScripts';
 
 /** How many turns the transcript returns when the client does not ask for a window. */
 const DEFAULT_WINDOW = 60;
@@ -57,6 +59,11 @@ export async function listMessages(env: Env, chatId: string, url: URL): Promise<
   // rows never have a status. Bounded by the window, like the alternatives above.
   const prose = await proseForMessages(env, path.map((row) => row.id));
 
+  // The preset's display-side regex scripts (Freaky Frankenstein's UI menus, coloured
+  // dialogue, relationship bars). Applied to a separate `display` field so `content`
+  // stays the raw text the model wrote: editing, export and the prose guard all read it.
+  const displayScripts = (await loadEffectiveSettings(env, chat.preset_id)).presetRegexScripts;
+
   // Only the active chain is returned as the transcript. An abandoned branch is still in
   // the table â€” that is what makes swiping back lossless â€” but it is not part of the
   // scene the reader is in.
@@ -69,14 +76,22 @@ export async function listMessages(env: Env, chatId: string, url: URL): Promise<
   // chat: 616 of the 617 `swipes` arrays held nothing but the row's own id, which was
   // 32 KB of the response carrying no information. Absent and "length 1" mean the same
   // thing to the client, so the common case pays nothing.
-  const messages = path.map((row) => {
+  const messages = path.map((row, index) => {
     const alternatives = siblings.get(row.parent_id ?? '') ?? [];
     const guard = prose.get(row.id);
+    const display =
+      displayScripts.length > 0
+        ? applyScripts(row.content, displayScripts, 'display', {
+            placement: placementForRole(row.role),
+            depth: path.length - 1 - index,
+          })
+        : row.content;
     const base = {
       seq: row.seq,
       id: row.id,
       role: row.role,
       content: row.content,
+      ...(display !== row.content ? { display } : {}),
       content_tokens: row.content_tokens,
       prompt_tokens: row.prompt_tokens,
       completion_tokens: row.completion_tokens,

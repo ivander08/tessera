@@ -285,6 +285,11 @@ async function runTurn(
           : settings.knobs,
         sessionId: chat.session_id,
         disableReasoning: settings.disableReasoning,
+        // A prompt-list preset (e.g. Freaky Frankenstein on GLM-5.3 Flash) can ask for
+        // an explicit reasoning effort. '' keeps the legacy boolean behavior.
+        ...(settings.presetReasoningEffort === ''
+          ? {}
+          : { reasoningEffort: settings.presetReasoningEffort }),
       },
       apiKey.key,
     );

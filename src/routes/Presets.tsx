@@ -14,11 +14,10 @@ import type { PresetDetail, PresetSummary } from '../components/PresetEditor';
  * instructions, an assistant prefill, stop strings, and the sampler values and model it
  * was tuned for. Attach one to a chat from that chat's menu.
  *
- * Importing somebody else's preset file is gone. The normalizer that read SillyTavern's
- * two sampler namespaces, the prompt list it produced and the regex pack that went with
- * it existed only to carry an imported preset's internals, and the techniques worth
- * keeping from that preset family live in Tessera's own craft blocks now — where every
- * chat gets them, with no file to import.
+ * A SillyTavern / Freaky Frankenstein chat-completion preset can be imported as a whole
+ * prompt list (plus its regex suite). Importing stores every prompt verbatim; the
+ * optional GLM-5.3 Flash profile fills in model, samplers, reasoning and FF's non-Gemini
+ * toggle state without editing any prompt text.
  */
 export default function Presets() {
   const { data, error, loading, reload } = useAsync(
@@ -29,9 +28,52 @@ export default function Presets() {
 
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [applyGlmProfile, setApplyGlmProfile] = useState(true);
   const toast = useToast();
   // The preset the reader has asked to delete, held until they confirm.
   const [confirming, setConfirming] = useState<PresetSummary | null>(null);
+
+  /**
+   * Imports a SillyTavern / Freaky Frankenstein preset file.
+   *
+   * The file is read as text and posted as parsed JSON; the server validates and bounds
+   * every field. No prompt content is edited on either side.
+   */
+  async function importFile(file: File) {
+    setImporting(true);
+    try {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await file.text());
+      } catch {
+        throw new Error('that file is not valid JSON');
+      }
+      const created = await apiJson<{
+        id: string;
+        name: string;
+        imported?: { promptCount?: number; regexCount?: number; warnings?: string[] };
+      }>('/api/presets/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          preset: parsed,
+          name: file.name.replace(/\.[^.]+$/, ''),
+          profile: applyGlmProfile ? 'glm-5.3-flash' : '',
+        }),
+      });
+      const warnings = created.imported?.warnings ?? [];
+      toast.success(
+        `Imported "${created.name}" (${created.imported?.promptCount ?? 0} prompts, ${
+          created.imported?.regexCount ?? 0
+        } regex).${warnings.length > 0 ? ` ${warnings.length} warning(s).` : ''}`,
+      );
+      navigate(`/presets/${created.id}`);
+    } catch (cause) {
+      toast.failure(messageOf(cause));
+    } finally {
+      setImporting(false);
+    }
+  }
 
   /**
    * A preset with nothing in it, opened straight in the editor.
@@ -119,7 +161,36 @@ export default function Presets() {
           >
             {creating ? 'Creating…' : 'New preset'}
           </button>
+          <label className="btn min-h-10" style={{ cursor: importing ? 'default' : 'pointer' }}>
+            {importing ? 'Importing…' : 'Import FF preset (.json)'}
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              disabled={importing}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                // Reset so choosing the same file again still fires onChange.
+                event.target.value = '';
+                if (file) void importFile(file);
+              }}
+            />
+          </label>
+          <label className="flex min-h-10 items-center gap-2 text-[var(--text-xs)] text-[var(--ink-dim)]">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              checked={applyGlmProfile}
+              onChange={(event) => setApplyGlmProfile(event.target.checked)}
+            />
+            Apply GLM-5.3 Flash profile
+          </label>
         </div>
+        <p className="form-hint" style={{ marginTop: 0 }}>
+          Imports SillyTavern / Freaky Frankenstein chat-completion presets. Prompt text is
+          kept verbatim; the GLM-5.3 Flash profile sets opencode-go · glm-5.3-flash,
+          0.9 / 0.95, reasoning high, 16k output, 128k context, and FF's non-Gemini toggles.
+        </p>
       </section>
 
       {loading && <p className="sheet-sub">Loading…</p>}
@@ -140,6 +211,8 @@ export default function Presets() {
                 <p className="row-title">{preset.name}</p>
                 <p className="row-sub" style={{ marginTop: 7, whiteSpace: 'normal' }}>
                   {preset.knob_count} knob{preset.knob_count === 1 ? '' : 's'}
+                  {(preset.prompt_count ?? 0) > 0 &&
+                    ` · ${preset.prompt_count} prompt${preset.prompt_count === 1 ? '' : 's'}`}
                   {preset.has_config === 1 && ' · config'}
                 </p>
                 <p className="form-hint" style={{ marginTop: 7 }}>

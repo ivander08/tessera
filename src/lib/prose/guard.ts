@@ -38,6 +38,21 @@ export interface GuardViolation {
   snippet: string;
 }
 
+/**
+ * Removes machine-authored blocks before prose analysis.
+ *
+ * Freaky Frankenstein's Internal States and its GFX pop-in blocks are raw HTML appended
+ * to the reply (`<!-- GFX_START -->…<!-- GFX_END -->`, `<internal_states>…</internal_states>`).
+ * They are markup, not narration: counting their lines as fragment sentences, repeated
+ * phrases or paragraph length would flag every valid FF reply and send the repair model
+ * after the state block instead of the prose.
+ */
+export function stripMachineBlocks(content: string): string {
+  return content
+    .replace(/<!--\s*GFX_START\s*-->[\s\S]*?(?:<!--\s*GFX_END\s*-->|$)/gi, '')
+    .replace(/<internal_states\b[^>]*>[\s\S]*?(?:<\/internal_states\s*>|$)/gi, '');
+}
+
 export interface GuardOptions {
   /** The reader's own additions, on top of `BANNED_BEATS`. */
   bans?: string[];
@@ -380,8 +395,12 @@ function shingles(words: string[], size: number): string[] {
  * already said it. Four words is the shortest phrase that survives as a signature; two or
  * three would fire on "in the dark" and teach the reader to ignore the badge.
  */
-export function detectViolations(content: string, options: GuardOptions = {}): GuardViolation[] {
+export function detectViolations(rawContent: string, options: GuardOptions = {}): GuardViolation[] {
   const violations: GuardViolation[] = [];
+  // Machine blocks are markup, not prose — both in this reply and in the history it is
+  // compared against.
+  const content = stripMachineBlocks(rawContent);
+  const previousReplies = (options.previous ?? []).map(stripMachineBlocks);
   const { narration, speech } = splitDialogue(content);
   const lowerNarration = narration.toLowerCase();
 
@@ -418,7 +437,7 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
   const firstWords = first.toLowerCase().match(/[a-z0-9']+/g) ?? [];
   if (firstWords.length >= 4) {
     const mine = new Set(shingles(firstWords, 4));
-    for (const previous of options.previous ?? []) {
+    for (const previous of previousReplies) {
       const prevWords = firstSentence(previous).toLowerCase().match(/[a-z0-9']+/g) ?? [];
       if (prevWords.length < 4) continue;
       const shared = shingles(prevWords, 4).find((shingle) => mine.has(shingle));
@@ -437,11 +456,11 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
   // the most visible form; this catches the same gesture or sentence arriving four paragraphs
   // later, which is the one the reader experiences as "she keeps doing the same thing".
   // Four words and at least two content words: a shared "in the dark" is not a tic.
-  if ((options.previous ?? []).length > 0) {
+  if (previousReplies.length > 0) {
     const currentWords = lowerNarration.match(/[a-z0-9']+/g) ?? [];
     if (currentWords.length >= 4) {
       const previousShingles = new Set<string>();
-      for (const previous of options.previous ?? []) {
+      for (const previous of previousReplies) {
         const prevNarration = splitDialogue(previous).narration.toLowerCase();
         const prevWords = prevNarration.match(/[a-z0-9']+/g) ?? [];
         for (const shingle of shingles(prevWords, 4)) previousShingles.add(shingle);
@@ -473,10 +492,9 @@ export function detectViolations(content: string, options: GuardOptions = {}): G
   // shape is judged by rate over the last eight replies, and by paragraph dominance
   // inside the reply itself. Ellipsis-led speech is flag-only: the repair contract
   // preserves quoted lines exactly, so it cannot be rewritten away.
-  const shapeHistory = (options.shapeHistory ?? options.previous ?? []).slice(
-    0,
-    OPENER_HISTORY_LIMIT,
-  );
+  const shapeHistory = (options.shapeHistory ?? options.previous ?? [])
+    .map(stripMachineBlocks)
+    .slice(0, OPENER_HISTORY_LIMIT);
   const priorShapes = shapeHistory.map(openerShape);
   const myShape = openerShape(content);
 

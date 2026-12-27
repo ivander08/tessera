@@ -1,9 +1,12 @@
 import { getCharacter, getPersona } from './db';
 import type { ChatRow } from './db';
 import type { EffectiveSettings } from './effective';
-import { assemble } from '../../src/lib/prompt/assemble';
-import type { AssembledPrompt } from '../../src/lib/prompt/types';
+import { assemble, renderPersona } from '../../src/lib/prompt/assemble';
+import type { AssembledPrompt, WireMessage } from '../../src/lib/prompt/types';
 import type { AssembleInput } from '../../src/lib/prompt/input';
+import { resolvePromptList } from '../../src/lib/presets/promptList';
+import type { ResolvedPromptList } from '../../src/lib/presets/promptList';
+import { applyScripts, placementForRole } from '../../src/lib/presets/regexScripts';
 import { computeWindowStart } from '../../src/lib/prompt/window';
 import { estimateChatTokens, estimateTokens, applyCalibration } from '../../src/lib/tokenEstimate';
 import { alwaysOnLore, matchLore, parseLorebook } from '../../src/lib/cards/lorebook';
@@ -158,11 +161,59 @@ export async function buildPrompt(
   const card = JSON.parse(character.card_json) as CharacterCardJson;
   const personaRow = chat.persona_id ? await getPersona(env, chat.persona_id) : null;
 
+  // `{{char}}` and `{{user}}` resolve to values fixed for the chat's life, so applying
+  // them to the head leaves the cached prefix byte-identical between turns. Built here
+  // because a preset prompt list is resolved (and measured) before the history window.
+  //
+  // `{{user}}` is only substituted when a persona actually exists. Falling back to "You"
+  // is worse than leaving the placeholder: it produces "She calls You by name", which
+  // reads as a proper noun and makes the model invent a name for the user.
+  const macroContext = personaRow
+    ? { char: card.name, user: personaRow.name, persona: personaRow.name }
+    : { char: card.name, user: null, persona: null };
+
   // The craft document lives in `chat_scene_setup`, not on the chat row. One D1 row read,
   // the same read `maybeUpdateState` already performs after every turn.
   const setup = await loadSceneSetup(env, chat.id);
   // Rendered once: the same text feeds the head measurement and the assembled head.
   const craftBlock = renderCraftBlock(setup.craft);
+
+  // A prompt-list preset (Freaky Frankenstein / SillyTavern) owns the head: its entries
+  // are stored verbatim and its markers name where the card, persona and lorebook go.
+  // Resolved before the budget is decided because `headTokens` must measure the real head.
+  const promptListActive = settings.presetPrompts.length > 0;
+  let presetList: ResolvedPromptList | null = null;
+  let presetHead: WireMessage[] = [];
+  if (promptListActive) {
+    const alwaysOn = alwaysOnLore(parseLorebook(card.characterBook)).map((entry) => ({
+      id: entry.id,
+      content: substituteHead(entry.content, macroContext),
+    }));
+    presetList = resolvePromptList({
+      prompts: settings.presetPrompts,
+      order: settings.presetPromptOrder,
+      markers: {
+        worldInfoBefore: alwaysOn.map((entry) => entry.content).join('\n\n'),
+        personaDescription: personaRow
+          ? substituteHead(
+              renderPersona({ name: personaRow.name, description: personaRow.description ?? '' }),
+              macroContext,
+            )
+          : '',
+        charDescription: substituteHead(card.description, macroContext),
+        charPersonality: substituteHead(card.personality, macroContext),
+        scenario: substituteHead(card.scenario, macroContext),
+        worldInfoAfter: '',
+        dialogueExamples: substituteHead(card.mesExample, macroContext),
+      },
+      context: {
+        char: card.name,
+        user: personaRow?.name ?? null,
+        persona: personaRow?.name ?? null,
+      },
+    });
+    presetHead = presetList.head.map((entry) => ({ role: entry.role, content: entry.content }));
+  }
 
   // The history is the VISIBLE PATH through the conversation tree, not every active row.
   //
@@ -200,22 +251,31 @@ export async function buildPrompt(
   const calibration = await loadCalibration(env, settings.model);
 
   const headTokens = estimateChatTokens(
-    headMessages(card, personaRow, settings, craftBlock),
+    promptListActive ? presetHead : headMessages(card, personaRow, settings, craftBlock),
   );
+  // The resolved prompt list's injected blocks and after-history prompts are part of the
+  // tail for budget purposes: they are not in the history rows and not in the head.
+  const presetTailText = presetList
+    ? [
+        ...presetList.injected.map((entry) => entry.content),
+        ...presetList.afterHistory.map((entry) => entry.content),
+      ].join('\n')
+    : '';
   // Measured, not guessed: the pieces of the tail that are static this turn are counted
   // here, and the dynamic maxima are added at their own caps. See `tailReserveTokens`.
   const tailReserve = tailReserveTokens(
     settings,
     [
-      renderContentPolicy(setup.craft),
-      renderVocalisation(setup.craft),
-      renderAntiRepetition(setup.craft),
+      promptListActive ? '' : renderContentPolicy(setup.craft),
+      promptListActive ? '' : renderVocalisation(setup.craft),
+      promptListActive ? '' : renderAntiRepetition(setup.craft),
+      promptListActive ? '' : renderCraftLength(setup.craft),
+      promptListActive ? '' : renderCraftDensity(setup.craft),
+      promptListActive ? '' : renderCraftDialogue(setup.craft),
       settings.presetPostHistory,
+      presetTailText,
       settings.authorsNote,
       settings.responseLengthRule,
-      renderCraftLength(setup.craft),
-      renderCraftDensity(setup.craft),
-      renderCraftDialogue(setup.craft),
       options.tailExtra,
       options.steer ?? '',
       options.userContent,
@@ -370,18 +430,68 @@ export async function buildPrompt(
     ? matched.map((hit) => hit.content).join('\n\n')
     : '';
 
-  // `{{char}}` and `{{user}}` resolve to values fixed for the chat's life, so applying
-  // them to the head leaves the cached prefix byte-identical between turns. The dynamic
-  // tier is deliberately NOT applied here — a card with `{{time}}` in its description
-  // would otherwise rewrite the prefix every turn.
-  //
-  // `{{user}}` is only substituted when a persona actually exists. Falling back to the
-  // pronoun "You" is worse than leaving the placeholder: it produces "She calls You by
-  // name", which reads as a proper noun and makes the model invent a name for the user.
-  // A visible `{{user}}` is a prompt to go set a persona; a wrong name is a mystery.
-  const macroContext = personaRow
-    ? { char: card.name, user: personaRow.name, persona: personaRow.name }
-    : { char: card.name, user: null, persona: null };
+  // The preset's regex suite on the prompt side: prompt-only scripts strip old
+  // `<internal_states>` blocks and leaked thoughts from the history before it is sent
+  // (FF's Context Saver has minDepth 2). Depth is distance from the newest message, with
+  // the reader's new message (when there is one) counted as depth 0.
+  const promptScripts = settings.presetRegexScripts;
+  const newerThanHistory = options.userContent.length > 0 ? 1 : 0;
+  const renderedHistory: WireMessage[] = history.map((row, index) => {
+    const depth = history.length - 1 - index + newerThanHistory;
+    const withRegex =
+      promptScripts.length > 0
+        ? applyScripts(row.content, promptScripts, 'prompt', {
+            placement: placementForRole(row.role),
+            depth,
+          })
+        : row.content;
+    return {
+      role: row.role,
+      content: substituteHead(
+        includeNames
+          ? withSpeakerName({ ...row, content: withRegex }, character.name, personaRow?.name ?? null)
+          : withRegex,
+        macroContext,
+      ),
+    };
+  });
+
+  // Absolute in-chat prompts at depth >= 1 are spliced into the history at the
+  // chronological position SillyTavern uses: depth 1 sits before the newest message,
+  // depth 2 before the one before that, and so on. Depth 0 is emitted after the user
+  // message in the tail below.
+  const historyForPrompt: WireMessage[] = [];
+  if (presetList && presetList.injected.some((entry) => entry.depth >= 1)) {
+    const fullLength = renderedHistory.length + newerThanHistory;
+    const insertAt = new Map<number, WireMessage[]>();
+    const deeperFirst = presetList.injected
+      .filter((entry) => entry.depth >= 1)
+      .sort((a, b) => b.depth - a.depth);
+    for (const entry of deeperFirst) {
+      const position = Math.min(renderedHistory.length, Math.max(0, fullLength - entry.depth));
+      const bucket = insertAt.get(position) ?? [];
+      bucket.push({ role: entry.role, content: entry.content });
+      insertAt.set(position, bucket);
+    }
+    for (let index = 0; index <= renderedHistory.length; index += 1) {
+      const bucket = insertAt.get(index);
+      if (bucket) historyForPrompt.push(...bucket);
+      if (index < renderedHistory.length) historyForPrompt.push(renderedHistory[index]);
+    }
+  } else {
+    historyForPrompt.push(...renderedHistory);
+  }
+
+  // The prompt side of the regex suite also runs on the reader's own message (placement 1,
+  // depth 0). FF's user-input scripts are the thought strippers, which normally match
+  // nothing in a reader's message.
+  const renderedUserContent =
+    promptScripts.length > 0 && options.userContent.length > 0
+      ? applyScripts(options.userContent, promptScripts, 'prompt', {
+          placement: placementForRole('user'),
+          depth: 0,
+        })
+      : options.userContent;
 
   // Warn rather than silently accept: this is the one way a card can kill the cache
   // without anyone editing the app.
@@ -391,6 +501,7 @@ export async function buildPrompt(
     card.personality,
     card.scenario,
     card.mesExample,
+    ...(promptListActive ? presetHead.map((message) => message.content) : []),
   ];
   const offending = [...new Set(headSources.flatMap(dynamicMacrosIn))];
   if (offending.length > 0) {
@@ -422,15 +533,15 @@ export async function buildPrompt(
       id: entry.id,
       content: substituteHead(entry.content, macroContext),
     })),
-    craftBlock,
-    preHistory: substituteHead(settings.presetPreHistory, macroContext),
-    history: history.map((row) => ({
-      role: row.role,
-      content: substituteHead(
-        includeNames ? withSpeakerName(row, character.name, personaRow?.name ?? null) : row.content,
-        macroContext,
-      ),
-    })),
+    // A prompt list owns the head: its markers supply the card/persona/lorebook blocks.
+    // An authored preset keeps Tessera's craft block and pre-history as before.
+    ...(presetList
+      ? { presetHead }
+      : {
+          craftBlock,
+          preHistory: substituteHead(settings.presetPreHistory, macroContext),
+        }),
+    history: historyForPrompt,
     tail: {
       // The tail gets both tiers: it is after `tailStart`, so it cannot disturb the
       // cached prefix however much it changes.
@@ -438,9 +549,9 @@ export async function buildPrompt(
       stateBlock: substituteTail(stateBlock, macroContext),
       castBlock: substituteTail(castBlock, macroContext),
       loreBlock: substituteTail(loreBlock, macroContext),
-      contentPolicy: renderContentPolicy(setup.craft),
-      vocalisation: renderVocalisation(setup.craft),
-      antiRepetition: renderAntiRepetition(setup.craft),
+      contentPolicy: promptListActive ? undefined : renderContentPolicy(setup.craft),
+      vocalisation: promptListActive ? undefined : renderVocalisation(setup.craft),
+      antiRepetition: promptListActive ? undefined : renderAntiRepetition(setup.craft),
       authorsNote: substituteTail(settings.authorsNote, macroContext),
       // Precedence, per the CCv2/v3 spec: the CARD's post-history instructions replace
       // the user's global setting. That is what the field is for — it is the card's own
@@ -467,9 +578,9 @@ export async function buildPrompt(
       instruction: substituteTail(
         [
           settings.responseLengthRule,
-          renderCraftLength(setup.craft),
-          renderCraftDensity(setup.craft),
-          renderCraftDialogue(setup.craft),
+          promptListActive ? '' : renderCraftLength(setup.craft),
+          promptListActive ? '' : renderCraftDensity(setup.craft),
+          promptListActive ? '' : renderCraftDialogue(setup.craft),
           options.tailExtra,
           options.steer ?? '',
         ]
@@ -477,8 +588,21 @@ export async function buildPrompt(
           .join('\n'),
         macroContext,
       ),
-      userMessage: substituteTail(options.userContent, macroContext),
+      userMessage: substituteTail(renderedUserContent, macroContext),
     },
+    // Depth-0 injections (FF's Internal States + CoT, one message per role group) and
+    // relative prompts listed after `chatHistory` (Post-History Instructions), emitted
+    // after the user message exactly as SillyTavern does.
+    ...(presetList
+      ? {
+          presetTail: [
+            ...presetList.injected
+              .filter((entry) => entry.depth === 0)
+              .map((entry) => ({ role: entry.role, content: entry.content })),
+            ...presetList.afterHistory.map((entry) => ({ role: entry.role, content: entry.content })),
+          ],
+        }
+      : {}),
   };
 
   // Assistant prefill: the reply must start with this text. It is appended as a trailing

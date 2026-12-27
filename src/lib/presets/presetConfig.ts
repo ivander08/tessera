@@ -1,4 +1,13 @@
 import { asRecord } from '../json';
+import {
+  parsePromptOrder,
+  parsePresetPrompts,
+  parseProseBans,
+  parseRegexScripts,
+  type PresetPrompt,
+  type PresetPromptOrderEntry,
+  type PresetRegexScript,
+} from './promptList';
 
 /**
  * The chub-shaped preset config — everything a preset carries that is NOT a sampler knob.
@@ -92,7 +101,45 @@ export interface PresetConfig {
   responseLength?: ResponseLength;
   /** Replaces the built-in rule when `responseLength` is `custom`. */
   responseLengthCustom?: string;
+  /**
+   * Narrator reasoning effort, for models that take an effort level rather than a plain
+   * on/off switch. Empty means the legacy `reasoning` boolean is the only control.
+   * `reasoning: false` still sends the model's "off" value (when it has one).
+   */
+  reasoningEffort?: PresetReasoningEffort;
+  /**
+   * A SillyTavern / Freaky Frankenstein prompt list, stored verbatim.
+   *
+   * Non-empty switches the prompt assembly to list mode: the entries and their markers
+   * replace Tessera's default head, each entry is macro-resolved with SillyTavern's
+   * semantics, and `regexScripts` runs on both the prompt and the display side. Empty for
+   * an authored preset, which keeps the classic single-system-prompt behavior.
+   */
+  prompts?: PresetPrompt[];
+  /** Which prompt entries are enabled, in emission order. The order is the authority. */
+  promptOrder?: PresetPromptOrderEntry[];
+  /** ST regex scripts that clean up the prompt and style the display of a prompt list. */
+  regexScripts?: PresetRegexScript[];
+  /**
+   * Extra phrases the prose guard should flag as stock beats for this preset. FF's GLM
+   * profile seeds this with the FF banned-word list.
+   */
+  proseBans?: string[];
 }
+
+/** There is no UI for a reasoning trace, so effort exists only where a model needs one. */
+export type PresetReasoningEffort = '' | 'low' | 'medium' | 'high' | 'max';
+
+export const PRESET_REASONING_EFFORTS: ReadonlyArray<{
+  value: PresetReasoningEffort;
+  label: string;
+}> = [
+  { value: '', label: 'Model default' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'max', label: 'Max' },
+];
 
 /**
  * The lengths a reader can ask for, and what each one means to the model.
@@ -222,7 +269,27 @@ export const DEFAULT_PRESET_CONFIG: PresetConfig = {
   loreRecursive: false,
   responseLength: 'auto',
   responseLengthCustom: '',
+  reasoningEffort: '',
+  prompts: [],
+  promptOrder: [],
+  regexScripts: [],
+  proseBans: [],
 };
+
+/**
+ * A fresh copy of the defaults. The three list fields are mutable arrays in
+ * `PresetConfig`, so every parsed config gets its own copy.
+ */
+function defaultConfig(): PresetConfig {
+  return {
+    ...DEFAULT_PRESET_CONFIG,
+    stopStrings: [],
+    prompts: [],
+    promptOrder: [],
+    regexScripts: [],
+    proseBans: [],
+  };
+}
 
 /**
  * Hard bounds, inclusive.
@@ -270,17 +337,17 @@ function clampNumber(value: unknown, key: keyof typeof BOUNDS): number {
  * exactly the state a hand-edited row must not be able to produce.
  */
 export function parsePresetConfig(raw: string | null | undefined): PresetConfig {
-  if (!raw) return { ...DEFAULT_PRESET_CONFIG, stopStrings: [] };
+  if (!raw) return defaultConfig();
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ...DEFAULT_PRESET_CONFIG, stopStrings: [] };
+    return defaultConfig();
   }
 
   const record = asRecord(parsed);
-  if (!record) return { ...DEFAULT_PRESET_CONFIG, stopStrings: [] };
+  if (!record) return defaultConfig();
 
   const stops = Array.isArray(record.stopStrings)
     ? record.stopStrings
@@ -315,7 +382,16 @@ export function parsePresetConfig(raw: string | null | undefined): PresetConfig 
     responseLength: isResponseLength(record.responseLength) ? record.responseLength : 'auto',
     responseLengthCustom:
       typeof record.responseLengthCustom === 'string' ? record.responseLengthCustom : '',
+    reasoningEffort: isPresetReasoningEffort(record.reasoningEffort) ? record.reasoningEffort : '',
+    prompts: parsePresetPrompts(record.prompts),
+    promptOrder: parsePromptOrder(record.promptOrder),
+    regexScripts: parseRegexScripts(record.regexScripts),
+    proseBans: parseProseBans(record.proseBans),
   };
+}
+
+function isPresetReasoningEffort(value: unknown): value is PresetReasoningEffort {
+  return value === 'low' || value === 'medium' || value === 'high' || value === 'max';
 }
 
 function isResponseLength(value: unknown): value is ResponseLength {

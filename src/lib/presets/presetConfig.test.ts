@@ -164,6 +164,37 @@ describe('parsePresetConfig — a complete config', () => {
       loreRecursive: true,
       responseLength: 'medium',
       responseLengthCustom: '',
+      reasoningEffort: 'high',
+      prompts: [
+        {
+          identifier: 'main',
+          name: 'Main Prompt',
+          role: 'system',
+          content: 'Keep every word.',
+          systemPrompt: true,
+          injectionPosition: 0,
+          injectionDepth: 4,
+          injectionOrder: 100,
+          marker: false,
+          enabled: true,
+        },
+      ],
+      promptOrder: [{ identifier: 'main', enabled: true }],
+      regexScripts: [
+        {
+          scriptName: 'Strip',
+          findRegex: '/x/g',
+          replaceString: '',
+          placement: [2],
+          disabled: false,
+          markdownOnly: false,
+          promptOnly: true,
+          runOnEdit: false,
+          minDepth: 2,
+          maxDepth: null,
+        },
+      ],
+      proseBans: ['fresh meat'],
     };
     expect(parsePresetConfig(JSON.stringify(full))).toEqual(full);
   });

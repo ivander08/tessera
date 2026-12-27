@@ -10,37 +10,41 @@ called out as a bug rather than described as a feature.
 
 - Repo: `C:/Users/Ivander/Documents/Projects/tessera`
 - Model under test: `deepseek-v4-1-flash` (provider `kenari`), 64k context
-- Date: 2026-10-01
+- Date: 2026-10-01 (preset section updated 2026-12-27 for prompt-list imports)
 
 ---
 
 ## 1. What a preset is
 
-A preset is an **authored document**. It is the thing you write: a system prompt, pre-
-and post-history instructions, an impersonation prompt, an assistant prefill, stop
-strings, reply-length rule, lorebook scan settings, and the sampler values and model it
-was tuned for. Attach one to a chat from that chat's menu.
+A preset is normally an **authored document**: a system prompt, pre- and post-history
+instructions, an impersonation prompt, an assistant prefill, stop strings, reply-length
+rule, lorebook scan settings, and the sampler values and model it was tuned for. Attach
+one to a chat from that chat's menu.
 
-That is the whole of it. There is no second preset type.
+A preset can ALSO carry a **prompt list** imported from a SillyTavern / Freaky
+Frankenstein chat-completion preset (`POST /api/presets/import`, UI on the Presets page).
+In that mode the preset's `prompts[]`, `promptOrder[]` and `regexScripts[]` live in
+`config_json` and drive assembly instead of the single authored system prompt. The
+prompt text is stored verbatim: nothing in Tessera rewrites a Freaky Frankenstein prompt.
 
-### What is NOT a preset any more
+### Prompt-list presets (SillyTavern / Freaky Frankenstein 5.x–6.0)
 
-The SillyTavern / Freaky Frankenstein importer is gone, and with it the three things
-that existed only to carry an imported file's internals:
+Full research, measurements and implementation notes:
+`docs/research/16-freaky-frankenstein-5-6.md`.
 
-| Removed | What it was |
+| Concept | Behavior |
 |---|---|
-| `src/lib/presets/importSt.ts` | the normalizer for ST's two sampler namespaces |
-| `src/lib/presets/ff5.ts` | the FF5 kind, forced by a checkbox |
-| `src/lib/presets/resolvePrompts.ts` | the prompt-list resolver |
-| `src/lib/presets/regexScripts.ts` | the regex-script engine |
-| `presets.kind`, `presets.prompt_json`, `presets.regex_json` | the three columns they wrote |
-
-The techniques from that preset family worth keeping were **ported into Tessera's own
-craft blocks** (§2), so every chat gets them with no file to import. The rows that
-carried an imported prompt list or regex pack were deleted by
-`migrations/0013_presets_authored.sql` — a row whose prompt list has no reader is not a
-preset that still works, it is one whose behaviour would silently change.
+| Storage | `PresetConfig.prompts` (verbatim entries), `promptOrder` (`{identifier, enabled}[]`), `regexScripts` (26 FF scripts), `reasoningEffort`, `proseBans`; all in `config_json`, no migration |
+| Order | `promptOrder` is the authority; prompts not named by it are appended **disabled** |
+| Markers | `worldInfoBefore` → always-on lorebook; `personaDescription` → persona block; `charDescription` → card description; `charPersonality` → card personality; `scenario` → card scenario; `worldInfoAfter` → empty; `dialogueExamples` → card example; `chatHistory` → chat history |
+| Relative prompts | `injection_position: 0` — emitted in list order; after `chatHistory` they become after-history messages |
+| Absolute prompts | `injection_position: 1` — grouped by `injection_depth` ascending, `injection_order` descending, role order system → user → assistant; same-group prompts joined with `\n`; depth 0 = **after the user message** |
+| Macros | `{{// comments}}`, `{{trim}}`, `{{setvar::}}`, `{{getvar::}}` (with default), `{{addvar::}}`, `{{incvar::}}`, `{{decvar::}}`, `{{roll::1d20}}`, plus `{{char}}`/`{{user}}`/`{{persona}}` (see `src/lib/prompt/presetMacros.ts`) |
+| Prompt-side regex | Applied to history rows and the user message in `buildPrompt` (`placement` 1 = user, 2 = AI; `minDepth`/`maxDepth` relative to newest; `promptOnly`/neither flags) |
+| Display-side regex | Applied in `listMessages` to a separate `display` field; raw `content` stays raw for editing/export; `Turn` renders `display ?? content` |
+| HTML rendering | `src/components/RichHtml.tsx`: allowlisted tags and sanitized CSS only; no `dangerouslySetInnerHTML`; inline `<span style>`/`<font color>` spans in markdown |
+| Craft blocks | Suppressed while a prompt list is active (the list owns style/rules); prose guard stays on, ignores `<internal_states>`/GFX machine blocks, merges `proseBans`, and skips craft-derived ceilings |
+| GLM-5.3 Flash profile | `opencode-go` / `glm-5.3-flash`; `temperature 0.9`, `top_p 0.95`; `reasoning: true`, `reasoningEffort: 'high'`; `maxTokens 16384`; `contextSize 131072`; Gemini blocks off; Freaky Mode + Icebreaker + Post-History on; BOLT + 9 Internal States on (FF 5.x) or Micro CoT FAST (FF 6.0); `proseBans` = FF's banned list |
 
 ### The schema
 
@@ -76,6 +80,10 @@ structure and is independent of the model entirely.
 | `maxTokens` / `contextSize` | ✅ | turn + budget |
 | `loreScanDepth` / `loreTokenBudget` / `loreRecursive` | ✅ | lorebook matching |
 | `responseLength` / `responseLengthCustom` | ✅ | reply-length rule |
+| `prompts` / `promptOrder` | ✅ | prompt-list mode: head, markers, depth-0/after-history tail (`src/lib/presets/promptList.ts`) |
+| `regexScripts` | ✅ | prompt-side in `buildPrompt`; display-side in `listMessages` (`src/lib/presets/regexScripts.ts`) |
+| `reasoningEffort` | ✅ | narrator `reasoning_effort` when set (`turn.ts` → provider) |
+| `proseBans` | ✅ | merged into the prose guard's `bans` (`worker/src/prose/repair.ts`) |
 
 `banEmojis` and `trimIncompleteSentences` were removed earlier: stored, edited, and never
 read by anything, which is worse than no control at all. `impersonate` falls back to its
@@ -305,10 +313,12 @@ harder you micromanage a SA model, the more of your instructions it drops."*
 The same rule governed the second port, from *Writer's Block Unlimited v2*: ten switches
 and sixteen enums of writing craft — anti-parrot, forward motion, impulse-first,
 subtext, dialogue state, living world, side characters, nomenclature, wordplay, dialects,
-and the prose enums (`craft_momentum` … `craft_consequence`). The preset's own sampler
-values and regex scripts were **not** ported: Tessera owns samplers globally and has no
-regex pipeline. Its prose rules were transcribed into `craftBlock.ts`, which is why that
-file is now much longer than the anti-slop block it started as.
+and the prose enums (`craft_momentum` … `craft_consequence`). When this port was written
+the preset's own sampler values and regex scripts could not be carried, because Tessera
+had no regex pipeline and owned samplers globally. As of the prompt-list preset support
+(§1), an imported SillyTavern / Freaky Frankenstein preset carries its sampler values
+(`knobs_json`), its regex suite and its prompt list verbatim; the craft blocks remain for
+authored presets and for chats without a prompt list.
 
 `<craft_vocalisation>` is **not** in the prefix — it is emitted into the tail, beside the
 content policy, for the same measured reason. See below.

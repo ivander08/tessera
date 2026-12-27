@@ -68,6 +68,11 @@ describe('loadEffectiveSettings', () => {
     // No preset means no preset-shaped fields.
     expect(settings.presetPreHistory).toBe('');
     expect(settings.stopStrings).toEqual([]);
+    expect(settings.presetPrompts).toEqual([]);
+    expect(settings.presetPromptOrder).toEqual([]);
+    expect(settings.presetRegexScripts).toEqual([]);
+    expect(settings.presetReasoningEffort).toBe('');
+    expect(settings.presetProseBans).toEqual([]);
   });
 
   test('a chat with no preset of its own uses the DEFAULT preset', async () => {
@@ -83,6 +88,30 @@ describe('loadEffectiveSettings', () => {
       postHistoryInstructions: 'after',
       stopStrings: ['END'],
       responseLength: 'short',
+      reasoning: true,
+      reasoningEffort: 'high',
+      prompts: [
+        {
+          identifier: 'main',
+          name: 'Main',
+          role: 'system',
+          content: 'verbatim {{// readme}} text',
+          systemPrompt: true,
+        },
+      ],
+      promptOrder: [{ identifier: 'main', enabled: true }],
+      regexScripts: [
+        {
+          scriptName: 'Strip',
+          findRegex: '/x/g',
+          replaceString: '',
+          placement: [2],
+          promptOnly: true,
+          minDepth: 2,
+          maxDepth: null,
+        },
+      ],
+      proseBans: ['fresh meat'],
     });
 
     // The legacy row is deliberately different, so a wrong source is visible.
@@ -101,6 +130,12 @@ describe('loadEffectiveSettings', () => {
     expect(settings.presetPostHistory).toBe('after');
     expect(settings.stopStrings).toEqual(['END']);
     expect(settings.responseLengthRule).toContain('short');
+    expect(settings.disableReasoning).toBe(false);
+    expect(settings.presetReasoningEffort).toBe('high');
+    expect(settings.presetPrompts[0].content).toBe('verbatim {{// readme}} text');
+    expect(settings.presetPromptOrder).toEqual([{ identifier: 'main', enabled: true }]);
+    expect(settings.presetRegexScripts.length).toBe(1);
+    expect(settings.presetProseBans).toEqual(['fresh meat']);
   });
 
   test("a chat's own preset wins over the default", async () => {

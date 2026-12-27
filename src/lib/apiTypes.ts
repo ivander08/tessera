@@ -60,6 +60,12 @@ export interface MessageRow {
   id: string;
   role: 'system' | 'user' | 'assistant';
   content: string;
+  /**
+   * The reader-facing rendering of `content` after the preset's display-side regex
+   * scripts (Freaky Frankenstein's UI menus, coloured dialogue, relationship bars).
+   * Absent when the scripts changed nothing; `content` is always the raw text.
+   */
+  display?: string;
   content_tokens: number | null;
   prompt_tokens: number | null;
   completion_tokens: number | null;

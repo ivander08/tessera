@@ -8,6 +8,7 @@ import {
   hasMessageLine,
   openerShapeLines,
   preservesDialogue,
+  stripMachineBlocks,
   type GuardViolation,
 } from '../../../src/lib/prose/guard';
 import type { Craft, SceneSetup } from '../../../src/lib/scene/setup';
@@ -172,14 +173,29 @@ export async function inspectReply(
   const shapeHistory = previousRows.map((row) => row.content);
   const previous = shapeHistory.slice(0, 3);
 
+  // A prompt-list preset (Freaky Frankenstein) owns length, dialogue balance and its own
+  // banned vocabulary. Its bans are merged with the reader's; its presence turns off the
+  // craft-derived ceilings, which describe Tessera's own craft controls and would flag an
+  // FF reply for obeying FF's paragraph and dialogue rules instead.
+  const chat = await env.DB.prepare('SELECT preset_id FROM chats WHERE id = ?')
+    .bind(chatId)
+    .first<{ preset_id: string | null }>();
+  const settings = await loadEffectiveSettings(env, chat?.preset_id ?? null);
+  const promptListActive = settings.presetPrompts.length > 0;
+  const bans = [...setup.proseBans, ...settings.presetProseBans];
+
   const violations = detectViolations(target.content, {
-    bans: setup.proseBans,
+    bans,
     previous,
     shapeHistory,
-    maxParagraphs: paragraphCeiling(setup.craft.responseLength),
-    dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
-    dialogueLinesMax: DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
-    fragmentMax: FRAGMENT_CEILING[setup.craft.rhythm],
+    maxParagraphs: promptListActive ? null : paragraphCeiling(setup.craft.responseLength),
+    dialogueMax: promptListActive
+      ? null
+      : DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
+    dialogueLinesMax: promptListActive
+      ? null
+      : DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
+    fragmentMax: promptListActive ? null : FRAGMENT_CEILING[setup.craft.rhythm],
   });
 
   return { setup, target, previous, shapeHistory, violations };
@@ -406,9 +422,24 @@ export async function repairReply(
   const fixable = violations.filter(isRewritable);
   if (fixable.length === 0 && !polish) return { violations, noFixable: true };
 
-  const ceiling = paragraphCeiling(setup.craft.responseLength);
+  const chat = await env.DB.prepare('SELECT preset_id FROM chats WHERE id = ?')
+    .bind(chatId)
+    .first<{ preset_id: string | null }>();
+  const settings = await loadEffectiveSettings(env, chat?.preset_id ?? null);
+  const promptListActive = settings.presetPrompts.length > 0;
+  const bans = [...setup.proseBans, ...settings.presetProseBans];
+  const ceiling = promptListActive ? null : paragraphCeiling(setup.craft.responseLength);
   const lengthOnly =
     violations.length > 0 && violations.every((violation) => violation.kind === 'length');
+
+  // Freaky Frankenstein's Internal States block is machine markup appended to the
+  // reply. The repair contract covers prose only, so the block is split off, never sent
+  // to the repair model, and re-attached verbatim afterwards.
+  const machineStart = /(<!--\s*GFX_START\s*-->|<internal_states\b[^>]*>)/i.exec(
+    target.content,
+  );
+  const machine = machineStart ? target.content.slice(machineStart.index) : '';
+  const targetProse = machineStart ? target.content.slice(0, machineStart.index) : target.content;
 
   let repaired: string | null = null;
   if (lengthOnly && ceiling != null) {
@@ -418,20 +449,16 @@ export async function repairReply(
     // it was asked to remove. When the join would weld two long paragraphs into one
     // wall, `mergeToCeiling` refuses and the model rewrite below handles it — shortening
     // is something only it can do.
-    repaired = mergeToCeiling(target.content, ceiling);
+    repaired = mergeToCeiling(targetProse, ceiling);
   }
   if (repaired === null) {
-    const chat = await env.DB.prepare('SELECT preset_id FROM chats WHERE id = ?')
-      .bind(chatId)
-      .first<{ preset_id: string | null }>();
-    const settings = await loadEffectiveSettings(env, chat?.preset_id ?? null);
     const voice = voiceOf(settings.presetPostHistory, setup.proseSample);
     const shapeLines = openerShapeLines(inspected.shapeHistory);
     const user = `Previous reply, for voice and to avoid its opening:\n${
       previous[0]?.trim().slice(0, 1600) ?? '(none)'
     }${
       shapeLines.length > 0 ? `\n\nRecent opening shapes:\n${shapeLines.join('\n')}` : ''
-    }\n\nReply to correct:\n${target.content}`;
+    }\n\nReply to correct:\n${targetProse}`;
 
     const result = await complete(env, {
       system: systemPrompt(voice, violations, polish),
@@ -447,6 +474,12 @@ export async function repairReply(
       .replace(/^```[a-z]*\s*/i, '')
       .replace(/\s*```$/, '')
       .trim();
+
+    if (machine.length > 0) {
+      // Restored after the model's prose, exactly as it was stored. The repair model
+      // never saw it and cannot rewrite, reorder or drop it.
+      repaired = `${stripMachineBlocks(repaired).trimEnd()}\n\n${machine}`.trim();
+    }
 
     // A rewrite that fixed everything except the count still gets the deterministic
     // merge; its other fixes survive, and the count is guaranteed instead of rejected.
@@ -472,13 +505,17 @@ export async function repairReply(
   }
 
   const after = detectViolations(repaired, {
-    bans: setup.proseBans,
+    bans,
     previous,
     shapeHistory: inspected.shapeHistory,
-    maxParagraphs: paragraphCeiling(setup.craft.responseLength),
-    dialogueMax: DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
-    dialogueLinesMax: DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
-    fragmentMax: FRAGMENT_CEILING[setup.craft.rhythm],
+    maxParagraphs: ceiling,
+    dialogueMax: promptListActive
+      ? null
+      : DIALOGUE_SHARE_CEILING[setup.craft.dialogueFrequency],
+    dialogueLinesMax: promptListActive
+      ? null
+      : DIALOGUE_LINE_CEILING[setup.craft.dialogueFrequency],
+    fragmentMax: promptListActive ? null : FRAGMENT_CEILING[setup.craft.rhythm],
   });
   if (polish) {
     // There was nothing to fix, so there is no violation count to improve. The only

@@ -1,6 +1,15 @@
-import { Fragment, memo, useState, type ReactNode } from 'react';
+import { Fragment, memo, useState, type CSSProperties, type ReactNode } from 'react';
 import { copyText } from '../lib/clipboard';
 import { Marked, type Token, type Tokens } from 'marked';
+import {
+  RichHtml,
+  hasRichHtmlElement,
+  parseHtmlAttributes,
+  parseRichHtml,
+  sanitizeColor,
+  sanitizeStyle,
+  splitHtmlRegions,
+} from './RichHtml';
 
 /**
  * Renders a message as React elements, never as HTML.
@@ -11,8 +20,10 @@ import { Marked, type Token, type Tokens } from 'marked';
  * walking the token tree gives the same output with real React elements, so a
  * `<details>` becomes a real component with state rather than a string of markup.
  *
- * Deliberately NOT supported: raw HTML other than `<details>`, images, and links to
- * `javascript:`. A roleplay transcript has no business loading remote resources or
+ * Raw HTML is limited to a safe formatting subset (see `RichHtml.tsx`): styled
+ * `<details>`/`<summary>` menus, `<div>`/`<span>` layout, bold/italic/underline and
+ * `<font color>`; images, links from raw HTML, scripts, event handlers and unsafe CSS are
+ * not supported. A roleplay transcript has no business loading remote resources or
  * executing anything, and a card that tries is more likely to be hostile than useful.
  */
 
@@ -40,8 +51,28 @@ const md = new Marked({ breaks: true });
  * of the stream scaled with the length of the chat rather than with the reply.
  */
 export const Markdown = memo(function Markdown({ content }: { content: string }): ReactNode {
-  const tokens = md.lexer(content);
-  return <>{renderBlocks(tokens, 'root')}</>;
+  // Freaky Frankenstein's display regex writes nested HTML (the Internal States menu, GFX
+  // terminal screens, relationship bars). Marked ends an HTML block at the first blank
+  // line, so a nested tree has to be split out of the markdown before lexing and handed
+  // to `RichHtml` whole.
+  const regions = splitHtmlRegions(content);
+  if (regions.length === 1 && regions[0].kind === 'markdown') {
+    const tokens = md.lexer(content);
+    return <>{renderBlocks(tokens, 'root')}</>;
+  }
+  return (
+    <>
+      {regions.map((region, index) =>
+        region.kind === 'html' ? (
+          <RichHtml key={`rich-${index}`} html={region.text} className="md-rich-html" />
+        ) : (
+          <Fragment key={`md-${index}`}>
+            {renderBlocks(md.lexer(region.text), `region-${index}`)}
+          </Fragment>
+        ),
+      )}
+    </>
+  );
 });
 
 function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
@@ -200,6 +231,15 @@ function renderHtmlBlock(raw: string, key: string): ReactNode {
     trimmed,
   );
   if (!match) {
+    // Styled HTML (FF's menus, GFX blocks, inline-styled details) is rendered through the
+    // safe allowlisted renderer; anything it does not recognise stays literal text.
+    if (hasRichHtmlElement(parseRichHtml(trimmed))) {
+      return (
+        <div key={key} className="md-p md-rich-html">
+          <RichHtml html={trimmed} />
+        </div>
+      );
+    }
     return (
       <p key={key} className="md-p md-raw">
         {trimmed}
@@ -286,16 +326,212 @@ function speechRanges(text: string): Array<{ start: number; end: number }> {
   return ranges;
 }
 
+/** An inline node after pairing allowlisted raw HTML tags across marked's token list. */
+type InlineNode =
+  | { kind: 'token'; token: Token }
+  | { kind: 'html'; tag: string; style: CSSProperties; children: InlineNode[] };
+
+/** Inline tags safe to interpret inside prose (FF's colored dialogue, emphasis). */
+const INLINE_HTML_TAGS: Record<string, true> = {
+  span: true,
+  b: true,
+  strong: true,
+  i: true,
+  em: true,
+  u: true,
+  s: true,
+  del: true,
+  font: true,
+  mark: true,
+  small: true,
+  br: true,
+};
+
+/**
+ * Reads one inline raw-HTML token as a single tag, or null when it is not one.
+ * Mirrors `RichHtml`: only allowlisted inline tags, sanitized `style`, `color` on `font`.
+ */
+function parseInlineHtmlTag(
+  raw: string,
+): { tag: string; closing: boolean; selfClosing: boolean; style: CSSProperties } | null {
+  const match = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)\s*>$/.exec(
+    raw.trim(),
+  );
+  if (!match) return null;
+  const tag = match[2].toLowerCase();
+  if (INLINE_HTML_TAGS[tag] !== true) return null;
+  if (match[1] === '/') return { tag, closing: true, selfClosing: false, style: {} };
+  const attrs = parseHtmlAttributes(match[3]);
+  const style = sanitizeStyle(attrs.style ?? '');
+  if (tag === 'font' && typeof attrs.color === 'string') {
+    const color = sanitizeColor(attrs.color);
+    if (color.length > 0) style.color = color;
+  }
+  return {
+    tag,
+    closing: false,
+    selfClosing: match[4] === '/' || tag === 'br',
+    style,
+  };
+}
+
+/**
+ * Pairs allowlisted inline HTML tags around their marked tokens.
+ *
+ * Marked returns inline HTML as separate tokens (`<span style="color:gold;">`, text,
+ * `</span>`), so a tag-stack pass is what turns the wrapper into a real React element
+ * around the tokens between them. Unknown or unsafe tags remain ordinary tokens and are
+ * shown literally, as before.
+ */
+function groupInlineHtml(tokens: Token[]): InlineNode[] {
+  const root: InlineNode[] = [];
+  const stack: Array<{ tag: string; style: CSSProperties; children: InlineNode[] }> = [];
+  const target = (): InlineNode[] =>
+    stack.length > 0 ? stack[stack.length - 1].children : root;
+
+  for (const token of tokens) {
+    if (token.type !== 'html') {
+      target().push({ kind: 'token', token });
+      continue;
+    }
+    const parsed = parseInlineHtmlTag((token as Tokens.HTML).raw);
+    if (!parsed) {
+      target().push({ kind: 'token', token });
+      continue;
+    }
+    if (parsed.closing) {
+      let found = -1;
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (stack[i].tag === parsed.tag) {
+          found = i;
+          break;
+        }
+      }
+      if (found === -1) continue;
+      while (stack.length > found) {
+        const frame = stack.pop()!;
+        target().push({
+          kind: 'html',
+          tag: frame.tag,
+          style: frame.style,
+          children: frame.children,
+        });
+      }
+      continue;
+    }
+    if (parsed.selfClosing) {
+      target().push({ kind: 'html', tag: parsed.tag, style: parsed.style, children: [] });
+      continue;
+    }
+    stack.push({ tag: parsed.tag, style: parsed.style, children: [] });
+  }
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    target().push({
+      kind: 'html',
+      tag: frame.tag,
+      style: frame.style,
+      children: frame.children,
+    });
+  }
+  return root;
+}
+
+/** The plain-text contribution of an inline node, for quote-range offsets. */
+function nodeText(node: InlineNode): string | null {
+  if (node.kind === 'token') return runText(node.token);
+  const parts: string[] = [];
+  for (const child of node.children) {
+    const text = nodeText(child);
+    if (text === null) return null;
+    parts.push(text);
+  }
+  return parts.join('');
+}
+
+function renderInlineNodes(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    const key = `${keyPrefix}-i${i}`;
+    if (node.kind === 'token') {
+      const rendered = renderInlineToken(node.token, key);
+      if (rendered !== null) out.push(rendered);
+    } else {
+      out.push(renderInlineHtml(node, key));
+    }
+  }
+  return out;
+}
+
+function renderInlineHtml(
+  node: Extract<InlineNode, { kind: 'html' }>,
+  key: string,
+): ReactNode {
+  const children = renderInlineNodes(node.children, key);
+  switch (node.tag) {
+    case 'b':
+    case 'strong':
+      return (
+        <strong key={key} style={node.style}>
+          {children}
+        </strong>
+      );
+    case 'i':
+    case 'em':
+      return (
+        <em key={key} style={node.style}>
+          {children}
+        </em>
+      );
+    case 'u':
+      return (
+        <u key={key} style={node.style}>
+          {children}
+        </u>
+      );
+    case 's':
+    case 'del':
+      return (
+        <s key={key} style={node.style}>
+          {children}
+        </s>
+      );
+    case 'mark':
+      return (
+        <mark key={key} style={node.style}>
+          {children}
+        </mark>
+      );
+    case 'small':
+      return (
+        <small key={key} style={node.style}>
+          {children}
+        </small>
+      );
+    case 'br':
+      return <br key={key} />;
+    default:
+      return (
+        <span key={key} style={node.style}>
+          {children}
+        </span>
+      );
+  }
+}
+
 function renderInline(tokens: Token[], keyPrefix: string): ReactNode[] {
+  const nodes = groupInlineHtml(tokens);
   // Flatten first, so a quote pair that spans an inline break can be found at all.
-  const runs = tokens.map((token) => ({ token, text: runText(token) }));
+  const runs = nodes.map((node) => ({ node, text: nodeText(node) }));
   const flat = runs.map((run) => run.text ?? '').join('');
 
-  // Nothing quoted anywhere in the paragraph: render the tokens as they came.
-  if (!/["“”]/.test(flat)) return renderTokens(tokens, keyPrefix);
+  // Nothing quoted anywhere in the paragraph: render the nodes as they came.
+  if (!/["“”]/.test(flat)) return renderInlineNodes(nodes, keyPrefix);
 
   const ranges = speechRanges(flat);
-  if (ranges.length === 0) return renderTokens(tokens, keyPrefix);
+  if (ranges.length === 0) return renderInlineNodes(nodes, keyPrefix);
 
   const out: ReactNode[] = [];
   let offset = 0;
@@ -303,11 +539,33 @@ function renderInline(tokens: Token[], keyPrefix: string): ReactNode[] {
   for (const run of runs) {
     const text = run.text;
 
+    if (run.node.kind === 'html') {
+      const rendered = renderInlineHtml(run.node, `${keyPrefix}-h${offset}`);
+      const renderedText = text ?? '';
+      const start = offset;
+      offset += renderedText.length;
+      const inSpeech = ranges.some(
+        (range) => range.start < offset && range.end > start,
+      );
+      out.push(
+        inSpeech ? (
+          <span key={`${keyPrefix}-hqs${start}`} className="md-speech">
+            {rendered}
+          </span>
+        ) : (
+          rendered
+        ),
+      );
+      continue;
+    }
+
+    const token = run.node.token;
+
     // A line break is structure, not characters. Left to the slicing below it renders
     // as a bare newline, which the browser collapses back into a space — the exact bug
     // `breaks: true` exists to fix. Keyed on the offset, which is unique per br (each
     // advances the offset by one).
-    if (run.token.type === 'br') {
+    if (token.type === 'br') {
       const brStart = offset;
       offset += 1;
       out.push(<br key={`${keyPrefix}-br${brStart}`} />);
@@ -319,15 +577,15 @@ function renderInline(tokens: Token[], keyPrefix: string): ReactNode[] {
       // sits inside a quotation, where the speech colour governs it too (see the section
       // comment above). Styled runs contribute nothing to `flat`, so `offset` is exactly
       // where this run sits among the quoted text runs.
-      const node = renderBlockInline(run.token, `${keyPrefix}-r${offset}`);
+      const rendered = renderBlockInline(token, `${keyPrefix}-r${offset}`);
       const inSpeech = ranges.some((range) => range.start <= offset && offset < range.end);
       out.push(
         inSpeech ? (
           <span key={`${keyPrefix}-qs${offset}`} className="md-speech">
-            {node}
+            {rendered}
           </span>
         ) : (
-          node
+          rendered
         ),
       );
       continue;
@@ -361,16 +619,6 @@ function renderInline(tokens: Token[], keyPrefix: string): ReactNode[] {
 function renderBlockInline(token: Token, key: string): ReactNode {
   const rendered = renderInline([token], key);
   return rendered.length === 1 ? rendered[0] : <Fragment key={key}>{rendered}</Fragment>;
-}
-
-/** The plain path: every token rendered in order, with no quote marking. */
-function renderTokens(tokens: Token[], keyPrefix: string): ReactNode[] {
-  const out: ReactNode[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const node = renderInlineToken(tokens[i], `${keyPrefix}-i-${i}`);
-    if (node !== null) out.push(node);
-  }
-  return out;
 }
 
 /**

@@ -1,6 +1,12 @@
 import { DEFAULT_SYSTEM_PROMPT, getSettings, loadChatSettings, parseKnobs } from './db';
 import type { ChatSettings } from './db';
 import { parsePresetConfig, responseLengthRule } from '../../src/lib/presets/presetConfig';
+import type { PresetReasoningEffort } from '../../src/lib/presets/presetConfig';
+import type {
+  PresetPrompt,
+  PresetPromptOrderEntry,
+  PresetRegexScript,
+} from '../../src/lib/presets/promptList';
 
 /**
  * Effective generation settings for one chat: the chat's preset layered over the global
@@ -34,6 +40,19 @@ export interface EffectiveSettings extends ChatSettings {
    * deliberate act.
    */
   presetPreHistory: string;
+  /**
+   * The preset's SillyTavern / Freaky Frankenstein prompt list, stored verbatim. Empty
+   * for an authored preset, which keeps the single-system-prompt assembly.
+   */
+  presetPrompts: PresetPrompt[];
+  /** Which prompt entries are enabled, in order. The order is the authority. */
+  presetPromptOrder: PresetPromptOrderEntry[];
+  /** ST regex scripts for the prompt side (context trimming) and the display side (UI). */
+  presetRegexScripts: PresetRegexScript[];
+  /** Narrator reasoning effort; '' leaves the legacy `disableReasoning` flag in charge. */
+  presetReasoningEffort: PresetReasoningEffort;
+  /** Preset-level stock-beat phrases merged into the prose guard. */
+  presetProseBans: string[];
 }
 
 /**
@@ -105,6 +124,11 @@ export async function loadEffectiveSettings(
     presetSystemPrompt: config?.systemPrompt ?? '',
     presetImpersonation: config?.impersonationPrompt ?? '',
     presetPreHistory: config?.preHistoryInstructions ?? '',
+    presetPrompts: config?.prompts ?? [],
+    presetPromptOrder: config?.promptOrder ?? [],
+    presetRegexScripts: config?.regexScripts ?? [],
+    presetReasoningEffort: config?.reasoningEffort ?? '',
+    presetProseBans: config?.proseBans ?? [],
   };
 }
 

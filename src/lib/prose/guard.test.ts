@@ -11,6 +11,7 @@ import {
   preservesDialogue,
   recentPhrases,
   splitDialogue,
+  stripMachineBlocks,
 } from './guard';
 
 describe('splitDialogue', () => {
@@ -483,5 +484,37 @@ describe('learnFromEdit', () => {
     const before = 'The fishing line holds the cracked hinge together.';
     const after = 'The hinge holds.';
     expect(learnFromEdit(before, after)).toEqual([]);
+  });
+});
+
+describe('stripMachineBlocks', () => {
+  const block = [
+    '<!-- GFX_START -->',
+    '<internal_states>',
+    '<details><summary>🎬 INTERNAL STATES</summary>',
+    '- <b>Ada</b> | BOND: 5<br>',
+    '- <b>Bob</b> | BOND: 2<br>',
+    '</details>',
+    '</internal_states>',
+    '<!-- GFX_END -->',
+  ].join('\n');
+
+  test('removes FF Internal States and GFX blocks but keeps prose', () => {
+    expect(stripMachineBlocks(`She sets the cup down.\n\n${block}`)).toBe(
+      'She sets the cup down.\n\n',
+    );
+  });
+
+  test('a machine block never counts as fragments or repeated lines', () => {
+    const prose = 'She sets the cup down on the counter and waits for him to answer.';
+    // Without stripping, the four short lines in the block plus the prose sentence
+    // would make 4 of 5 narration "sentences" fragments (0.8 > 0.2).
+    expect(detectViolations(`${prose}\n\n${block}`, { fragmentMax: 0.2 })).toEqual([]);
+  });
+
+  test('strips an unterminated block to the end of the reply', () => {
+    expect(stripMachineBlocks('Prose.\n<internal_states>\n<details>cut off')).toBe(
+      'Prose.\n',
+    );
   });
 });

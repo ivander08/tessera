@@ -25,6 +25,12 @@ export interface AssembleInput {
    * prefix; changing it costs one cache miss, which is correct for a deliberate act.
    */
   craftBlock?: string;
+  /**
+   * A prompt list's resolved head. When defined (even empty) it REPLACES the default head
+   * composition (systemPrompt, character, mesExample, persona, lorebook, craftBlock,
+   * preHistory): the prompt list's own markers name where those blocks go.
+   */
+  presetHead?: Array<{ role: Role; content: string }>;
   /** Oldest -> newest, from `window_start_seq`. */
   history: Array<{ role: Role; content: string }>;
   tail: {
@@ -76,4 +82,9 @@ export interface AssembleInput {
     instruction?: string;
     userMessage: string;
   };
+  /**
+   * A prompt list's after-user tail: depth-0 in-chat injections and relative prompts that
+   * sit after `chatHistory`, emitted after `tail.userMessage`.
+   */
+  presetTail?: Array<{ role: Role; content: string }>;
 }

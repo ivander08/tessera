@@ -6,6 +6,7 @@ import {
   duplicatePreset,
   getChatPreset,
   getPreset,
+  importPreset,
   listPresets,
   updatePreset,
 } from '../presets';
@@ -21,6 +22,11 @@ export async function presetsRoute(req: Request, env: Env): Promise<Response> {
 /** `POST /api/presets/duplicate`. */
 export async function duplicatePresetRoute(req: Request, env: Env): Promise<Response> {
   return duplicatePreset(env, req);
+}
+
+/** `POST /api/presets/import` — imports a SillyTavern / Freaky Frankenstein preset. */
+export async function importPresetRoute(req: Request, env: Env): Promise<Response> {
+  return importPreset(env, req);
 }
 
 /** `POST /api/preset/apply` — applies a preset's knobs to one chat. */

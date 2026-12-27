@@ -142,6 +142,11 @@ function settings(contextBudget: number): EffectiveSettings {
     presetSystemPrompt: '',
     presetImpersonation: '',
     presetPreHistory: '',
+    presetPrompts: [],
+    presetPromptOrder: [],
+    presetRegexScripts: [],
+    presetReasoningEffort: '',
+    presetProseBans: [],
   };
 }
 

@@ -27,6 +27,11 @@ export interface TurnView {
   seq?: number;
   role: 'system' | 'user' | 'assistant';
   content: string;
+  /**
+   * Reader-facing rendering after the preset's display-side regex scripts. Absent when
+   * there are none or they changed nothing; the editor and export keep `content`.
+   */
+  display?: string | null;
   swipes?: string[];
   swipeIndex?: number;
   prompt_tokens?: number | null;
@@ -137,7 +142,7 @@ export function Turn({
   // Every use of the content below is a display use: the drop cap, the speaker split and
   // the markdown all render what the reader sees. `TurnEditor` deliberately keeps
   // `message.content` so an edit cannot bake a resolved name into the row.
-  const display = substituteHead(message.content, macros);
+  const display = substituteHead(message.display ?? message.content, macros);
 
   // A drop cap only makes sense on prose that opens with a letter. Cards routinely open
   // with `*action beats*`, em-dashes or quotes, and a floated punctuation mark is just a
