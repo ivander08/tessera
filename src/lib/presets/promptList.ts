@@ -347,6 +347,75 @@ export function promptLabel(prompt: PresetPrompt): string {
   return prompt.name || prompt.identifier;
 }
 
+/** Where an enabled prompt lands in the assembled request. */
+export type PromptPlacement = 'marker' | 'injected' | 'head' | 'afterHistory';
+
+/** One enabled prompt entry, without its text. */
+export interface PromptListEntrySummary {
+  identifier: string;
+  name: string;
+  role: PromptRole;
+  injectionPosition: 0 | 1;
+  injectionDepth: number;
+  placement: PromptPlacement;
+}
+
+/**
+ * The active prompt list in condensed form, for UI that has to say which preset owns the
+ * prompt. Text is omitted: a full Freaky Frankenstein list is over a hundred kilobytes.
+ */
+export interface PromptListSummary {
+  presetId: string;
+  presetName: string;
+  /** Every entry the preset carries, enabled or not. */
+  promptCount: number;
+  /** Enabled entries, in list order. */
+  entries: PromptListEntrySummary[];
+}
+
+/**
+ * Summarises the enabled entries of a prompt list.
+ *
+ * Placement mirrors `resolvePromptList`: a marker is a slot the app fills, an absolute
+ * injection (`injectionPosition: 1`) is spliced into the chat at its depth, and relative
+ * entries before the `chatHistory` marker sit in the head while those after it sit after
+ * the history.
+ */
+export function summarizePromptList(
+  prompts: PresetPrompt[],
+  order: PresetPromptOrderEntry[],
+): PromptListEntrySummary[] {
+  const entries: PromptListEntrySummary[] = [];
+  let sawChatHistory = false;
+
+  for (const row of resolveOrder(prompts, order)) {
+    if (!row.enabled) continue;
+    const prompt = row.prompt;
+    const marker =
+      prompt.marker === true || (prompt.content.length === 0 && isMarkerId(prompt.identifier));
+    const injectionPosition: 0 | 1 = prompt.injectionPosition === 1 ? 1 : 0;
+    const injectionDepth = prompt.injectionDepth ?? DEFAULT_INJECTION_DEPTH;
+
+    let placement: PromptPlacement;
+    if (marker) placement = 'marker';
+    else if (injectionPosition === 1) placement = 'injected';
+    else if (sawChatHistory) placement = 'afterHistory';
+    else placement = 'head';
+
+    entries.push({
+      identifier: prompt.identifier,
+      name: prompt.name || prompt.identifier,
+      role: prompt.role,
+      injectionPosition,
+      injectionDepth,
+      placement,
+    });
+    if (marker && prompt.identifier === 'chatHistory') sawChatHistory = true;
+  }
+
+  return entries;
+}
+
 /** The card/persona/lorebook blocks FF's marker prompts name. */
 export interface PresetMarkerBlocks {
   worldInfoBefore?: string;

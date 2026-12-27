@@ -43,7 +43,7 @@ Full research, measurements and implementation notes:
 | Prompt-side regex | Applied to history rows and the user message in `buildPrompt` (`placement` 1 = user, 2 = AI; `minDepth`/`maxDepth` relative to newest; `promptOnly`/neither flags) |
 | Display-side regex | Applied in `listMessages` to a separate `display` field; raw `content` stays raw for editing/export; `Turn` renders `display ?? content` |
 | HTML rendering | `src/components/RichHtml.tsx`: allowlisted tags and sanitized CSS only; no `dangerouslySetInnerHTML`; inline `<span style>`/`<font color>` spans in markdown |
-| Craft blocks | Suppressed while a prompt list is active (the list owns style/rules); prose guard stays on, ignores `<internal_states>`/GFX machine blocks, merges `proseBans`, and skips craft-derived ceilings |
+| Craft blocks | Suppressed while a prompt list is active (the list owns style/rules); the "How it's written" panel names the owning preset, disables the craft rows (values kept) and its "What the model is told" tab lists the preset's enabled entries instead; prose guard stays on, ignores `<internal_states>`/GFX machine blocks, merges `proseBans`, and skips craft-derived ceilings |
 | GLM-5.3 Flash profile | `opencode-go` / `glm-5.3-flash`; `temperature 0.9`, `top_p 0.95`; `reasoning: true`, `reasoningEffort: 'high'`; `maxTokens 16384`; `contextSize 131072`; Gemini blocks off; Freaky Mode + Icebreaker + Post-History on; BOLT + 9 Internal States on (FF 5.x) or Micro CoT FAST (FF 6.0); `proseBans` = FF's banned list |
 
 ### The schema
@@ -105,6 +105,13 @@ replace the global ones wholesale.
 Thirty-six controls, all per-chat: eighteen switches and eighteen enums. All in the
 **cached prefix** except the content policy and the vocalisation block, which are tail
 blocks for the measured position reason below.
+
+When the chat's active preset carries a prompt list (SillyTavern / Freaky Frankenstein),
+none of these controls are sent: the prompt list owns the head, style and rules. The
+panel names the owning preset, keeps the controls visible but disabled (stored values
+are kept for when a preset without a prompt list is selected), and its "What the model is
+told" tab lists the preset's enabled entries and their placements instead of the craft
+blocks. The prose guard's own controls still apply.
 
 > **Position note.** The content policy is deliberately in the **tail**, not the
 > prefix. Measured against the local model: the same text in the prefix was refused;

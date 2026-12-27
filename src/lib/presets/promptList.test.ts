@@ -7,6 +7,7 @@ import {
   parseProseBans,
   resolveOrder,
   resolvePromptList,
+  summarizePromptList,
 } from './promptList';
 
 const prompt = (over: Record<string, unknown>) => ({
@@ -276,5 +277,88 @@ describe('resolvePromptList', () => {
     expect(resolved.head).toEqual([]);
     expect(resolved.afterHistory).toEqual([{ role: 'system', content: 'LATER' }]);
     expect(resolved.warnings.length).toBe(1);
+  });
+});
+
+describe('summarizePromptList', () => {
+  test('lists enabled entries in list order with where each one lands', () => {
+    const list = parsePresetPrompts([
+      prompt({ identifier: 'main', name: 'Main', content: 'sys' }),
+      prompt({ identifier: 'charDescription', name: 'Char Description', marker: true, content: '' }),
+      prompt({ identifier: 'chatHistory', name: 'Chat History', marker: true, content: '' }),
+      prompt({
+        identifier: 'is',
+        name: 'Internal States',
+        role: 'user',
+        content: 'state',
+        injection_position: 1,
+        injection_depth: 0,
+      }),
+      prompt({ identifier: 'off', name: 'Off', content: 'off' }),
+      prompt({ identifier: 'post', name: 'Post-History', content: 'post' }),
+      prompt({
+        identifier: 'deep',
+        name: 'Deep Injection',
+        content: 'deep',
+        injection_position: 1,
+        injection_depth: 2,
+      }),
+    ]);
+
+    const summary = summarizePromptList(list, [
+      { identifier: 'main', enabled: true },
+      { identifier: 'charDescription', enabled: true },
+      { identifier: 'chatHistory', enabled: true },
+      { identifier: 'is', enabled: true },
+      { identifier: 'off', enabled: false },
+      { identifier: 'post', enabled: true },
+      { identifier: 'deep', enabled: true },
+    ]);
+
+    expect(summary.map((entry) => entry.identifier)).toEqual([
+      'main',
+      'charDescription',
+      'chatHistory',
+      'is',
+      'post',
+      'deep',
+    ]);
+    expect(summary.map((entry) => entry.placement)).toEqual([
+      'head',
+      'marker',
+      'marker',
+      'injected',
+      'afterHistory',
+      'injected',
+    ]);
+    expect(summary.find((entry) => entry.identifier === 'is')).toEqual({
+      identifier: 'is',
+      name: 'Internal States',
+      role: 'user',
+      injectionPosition: 1,
+      injectionDepth: 0,
+      placement: 'injected',
+    });
+    expect(summary.find((entry) => entry.identifier === 'deep')?.injectionDepth).toBe(2);
+  });
+
+  test('unlisted prompts stay off, and an empty order uses the enabled flags', () => {
+    const list = parsePresetPrompts([
+      prompt({ identifier: 'a', name: 'A', content: 'a', enabled: true }),
+      prompt({ identifier: 'b', name: 'B', content: 'b', enabled: false }),
+      prompt({ identifier: 'unlisted', name: 'Unlisted', content: 'u', enabled: true }),
+    ]);
+
+    expect(
+      summarizePromptList(list, [
+        { identifier: 'a', enabled: true },
+        { identifier: 'b', enabled: false },
+      ]).map((entry) => entry.identifier),
+    ).toEqual(['a']);
+
+    expect(summarizePromptList(list, []).map((entry) => entry.identifier)).toEqual([
+      'a',
+      'unlisted',
+    ]);
   });
 });

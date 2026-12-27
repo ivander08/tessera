@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { apiJson } from '../lib/api';
 import { messageOf, useAsync } from '../lib/hooks';
+import type { PromptListEntrySummary, PromptListSummary } from '../lib/presets/promptList';
 import {
   CRAFT_ENUMS,
   CRAFT_TOGGLES,
@@ -132,6 +134,7 @@ export function CraftPanel({ chatId }: { chatId: string }) {
           proseSample: string;
           proseGuardApply: boolean;
         };
+        promptList?: PromptListSummary | null;
       }>(`/api/chats/${encodeURIComponent(chatId)}/scene`),
     [chatId],
   );
@@ -153,6 +156,7 @@ export function CraftPanel({ chatId }: { chatId: string }) {
   const proseBans = data?.setup.proseBans;
   const proseSample = data?.setup.proseSample;
   const proseGuardApply = data?.setup.proseGuardApply;
+  const promptList = data?.promptList ?? null;
 
   /**
    * Top-level setup fields (the prose guard) are one PATCH with the field itself, not the
@@ -206,6 +210,15 @@ export function CraftPanel({ chatId }: { chatId: string }) {
 
       {craft && (
         <>
+          {promptList && (
+            <div className="note" style={{ marginBottom: 12 }}>
+              <strong>{promptList.presetName}</strong> owns the prompt ({promptList.entries.length}{' '}
+              of {promptList.promptCount} entries on). Tessera's craft settings are not sent while
+              it is active; your values are kept for when you switch to a preset without a prompt
+              list. The prose guard still applies.
+            </div>
+          )}
+
           {/* The panel's name promises the prompt and used to deliver 36 controls. Both are
               useful, so both are here and the reader picks. */}
           <div className="tabs" role="group" aria-label="Craft view">
@@ -228,7 +241,7 @@ export function CraftPanel({ chatId }: { chatId: string }) {
           </div>
 
           {view === 'prompt' ? (
-            <CraftPreview craft={craft} />
+            <CraftPreview craft={craft} promptList={promptList} />
           ) : (
             <>
               {proseGuard && proseBans && proseSample !== undefined && proseGuardApply !== undefined && (
@@ -246,6 +259,7 @@ export function CraftPanel({ chatId }: { chatId: string }) {
                 timePace={timePace}
                 pendingKey={pendingKey}
                 onPatch={patch}
+                disabled={promptList !== null}
               />
             </>
           )}
@@ -411,11 +425,14 @@ function CraftControls({
   timePace,
   pendingKey,
   onPatch,
+  disabled = false,
 }: {
   craft: Craft;
   timePace: SceneSetup['timePace'] | undefined;
   pendingKey: string | null;
   onPatch: (change: Partial<Craft> | { timePace: SceneSetup['timePace'] }) => Promise<void>;
+  /** A prompt-list preset owns the prompt: the craft rows stay visible but inert. */
+  disabled?: boolean;
 }) {
   const prefixKeys = ALL_KEYS.filter((key) => sideOf(key) === 'prefix');
   const tailKeys = ALL_KEYS.filter((key) => sideOf(key) === 'tail');
@@ -437,7 +454,7 @@ function CraftControls({
             max={RESPONSE_LENGTH_MAX}
             step={1}
             value={numeric ? value : RESPONSE_LENGTH_MAX}
-            disabled={pendingKey === key}
+            disabled={disabled || pendingKey === key}
             onChange={(event) => void onPatch({ responseLength: Number(event.target.value) })}
             aria-label="Maximum paragraphs per reply"
           />
@@ -449,7 +466,7 @@ function CraftControls({
               type="button"
               className="btn quiet"
               aria-pressed={value === 'noLimit'}
-              disabled={pendingKey === key}
+              disabled={disabled || pendingKey === key}
               onClick={() => void onPatch({ responseLength: 'noLimit' })}
             >
               No max
@@ -458,7 +475,7 @@ function CraftControls({
               type="button"
               className="btn quiet"
               aria-pressed={value === 'off'}
-              disabled={pendingKey === key}
+              disabled={disabled || pendingKey === key}
               onClick={() => void onPatch({ responseLength: 'off' })}
             >
               Off
@@ -482,7 +499,7 @@ function CraftControls({
           <input
             type="checkbox"
             checked={craft[toggle.key]}
-            disabled={pendingKey === key}
+            disabled={disabled || pendingKey === key}
             onChange={(event) => void onPatch({ [toggle.key]: event.target.checked })}
           />
         </label>
@@ -501,7 +518,7 @@ function CraftControls({
         <select
           className="field"
           value={craft[entry.key] as string}
-          disabled={pendingKey === key}
+          disabled={disabled || pendingKey === key}
           onChange={(event) =>
             void onPatch({ [entry.key]: event.target.value } as Partial<Craft>)
           }
@@ -553,20 +570,22 @@ function CraftControls({
           rest, and the topic headings rendering as bare inline labels because `.eyebrow` is
           an inline class and only `.section > .eyebrow` is styled. A 36-item list is long,
           but every item is one row and the reader can see what they are choosing between. */}
-      <section className="section">
+      <section className="section" style={disabled ? { opacity: 0.55 } : undefined}>
         <span className="eyebrow">Written into the cached prefix</span>
         <p className="form-hint" style={{ marginTop: 0 }}>
-          Changing one of these costs one cache miss, once: the prefix is re-billed the first
-          time it is sent after a change, then cached again from there.
+          {disabled
+            ? 'Not sent while a prompt-list preset owns the prompt.'
+            : 'Changing one of these costs one cache miss, once: the prefix is re-billed the first time it is sent after a change, then cached again from there.'}
         </p>
         {prefixKeys.map(row)}
       </section>
 
-      <section className="section">
+      <section className="section" style={disabled ? { opacity: 0.55 } : undefined}>
         <span className="eyebrow">Sent with every turn</span>
         <p className="form-hint" style={{ marginTop: 0 }}>
-          These sit in the prompt tail, after the cached prefix. Changing them costs nothing —
-          they are billed at full price on every turn either way.
+          {disabled
+            ? 'Not sent while a prompt-list preset owns the prompt.'
+            : 'These sit in the prompt tail, after the cached prefix. Changing them costs nothing — they are billed at full price on every turn either way.'}
         </p>
         {tailKeys.map(row)}
       </section>
@@ -582,9 +601,54 @@ function CraftControls({
  * A second implementation built for display would drift from the one that is actually sent,
  * and the drift would be invisible, which is the failure mode this view exists to prevent.
  */
-function CraftPreview({ craft }: { craft: Craft }) {
+function CraftPreview({
+  craft,
+  promptList,
+}: {
+  craft: Craft;
+  promptList: PromptListSummary | null;
+}) {
   const [copied, setCopied] = useState(false);
   const toast = useToast();
+
+  if (promptList) {
+    return (
+      <>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <p className="form-hint" style={{ margin: 0, flex: 1 }}>
+            Not sent: <strong>{promptList.presetName}</strong> owns the prompt, so Tessera's
+            craft blocks are omitted while it is active. The preset's enabled entries, in order:
+          </p>
+          <Link className="btn quiet" to={`/presets/${promptList.presetId}`}>
+            Open preset
+          </Link>
+        </div>
+
+        <section className="section">
+          <span className="eyebrow">
+            {promptList.presetName} · {promptList.entries.length} of {promptList.promptCount}{' '}
+            entries on
+          </span>
+          <ol className="space-y-1" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {promptList.entries.map((entry, index) => (
+              <li
+                key={entry.identifier}
+                className="flex items-baseline gap-2 text-[var(--text-sm)]"
+              >
+                <span className="shrink-0 tabular-nums text-[var(--ink-faint)]">
+                  {index + 1}.
+                </span>
+                <span className="min-w-0 flex-1">{entry.name}</span>
+                <span className="shrink-0 text-[var(--text-xs)] text-[var(--ink-faint)]">
+                  {entry.role} · {placementLabel(entry)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </>
+    );
+  }
 
   const blocks: Array<{ title: string; side: CostSide; text: string }> = [
     { title: 'Craft block', side: 'prefix', text: renderCraftBlock(craft) },
@@ -638,4 +702,20 @@ function CraftPreview({ craft }: { craft: Craft }) {
       ))}
     </>
   );
+}
+
+/** Where an enabled prompt-list entry lands, in the same terms as `resolvePromptList`. */
+function placementLabel(entry: PromptListEntrySummary): string {
+  switch (entry.placement) {
+    case 'marker':
+      return `marker · ${entry.identifier}`;
+    case 'injected':
+      return entry.injectionDepth === 0
+        ? 'injected after the user message'
+        : `injected at depth ${entry.injectionDepth}`;
+    case 'afterHistory':
+      return 'after chat history';
+    default:
+      return 'in the head';
+  }
 }

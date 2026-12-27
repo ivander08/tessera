@@ -1,6 +1,12 @@
 import { badRequest, json, notFound, readJson } from './http';
+import { getSettings } from './db';
 import { updateState } from './state/update';
 import type { StatePoint } from './turn';
+import { parsePresetConfig } from '../../src/lib/presets/presetConfig';
+import {
+  summarizePromptList,
+  type PromptListSummary,
+} from '../../src/lib/presets/promptList';
 import {
   DEFAULT_SCENE_SETUP,
   parseSceneSetup,
@@ -33,17 +39,53 @@ export async function loadSceneSetup(env: Env, chatId: string): Promise<SceneSet
   }
 }
 
+/**
+ * The prompt-list summary for a chat's effective preset, or null.
+ *
+ * Resolves the preset the same way `loadEffectiveSettings` does: the chat's own preset,
+ * else the default preset, else nothing. A preset with no prompt list returns null,
+ * because that is the case where Tessera's own head and craft block still apply.
+ */
+export async function loadPromptListSummary(
+  env: Env,
+  chatPresetId: string | null,
+): Promise<PromptListSummary | null> {
+  const raw = await getSettings(env);
+  const presetId = (chatPresetId ?? '').trim() || (raw.default_preset_id ?? '').trim();
+  if (!presetId) return null;
+
+  const row = await env.DB.prepare('SELECT id, name, config_json FROM presets WHERE id = ?')
+    .bind(presetId)
+    .first<{ id: string; name: string; config_json: string | null }>();
+  if (!row) return null;
+
+  const config = parsePresetConfig(row.config_json);
+  const prompts = config.prompts ?? [];
+  if (prompts.length === 0) return null;
+
+  return {
+    presetId: row.id,
+    presetName: row.name,
+    promptCount: prompts.length,
+    entries: summarizePromptList(prompts, config.promptOrder ?? []),
+  };
+}
+
 export async function getSceneSetup(env: Env, chatId: string): Promise<Response> {
-  const chat = await env.DB.prepare('SELECT id FROM chats WHERE id = ?')
+  const chat = await env.DB.prepare('SELECT id, preset_id FROM chats WHERE id = ?')
     .bind(chatId)
-    .first<{ id: string }>();
+    .first<{ id: string; preset_id: string | null }>();
   if (!chat) return notFound('chat not found');
 
   const row = await env.DB.prepare('SELECT updated_at FROM chat_scene_setup WHERE chat_id = ?')
     .bind(chatId)
     .first<{ updated_at: number }>();
+  const [setup, promptList] = await Promise.all([
+    loadSceneSetup(env, chatId),
+    loadPromptListSummary(env, chat.preset_id),
+  ]);
 
-  return json({ setup: await loadSceneSetup(env, chatId), updatedAt: row?.updated_at ?? 0 });
+  return json({ setup, updatedAt: row?.updated_at ?? 0, promptList });
 }
 
 /**

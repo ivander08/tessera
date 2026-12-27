@@ -42,6 +42,52 @@ function patchRequest(body: unknown): Request {
   });
 }
 
+function seedPreset(
+  db: Database,
+  id: string,
+  name: string,
+  config: Record<string, unknown>,
+): void {
+  exec(
+    db,
+    `INSERT INTO presets (id, name, knobs_json, config_json, created_at, updated_at)
+     VALUES (?, ?, '{}', ?, 0, 0)`,
+    id,
+    name,
+    JSON.stringify(config),
+  );
+}
+
+const promptListConfig = {
+  prompts: [
+    { identifier: 'main', name: 'Main', role: 'system', content: 'sys' },
+    {
+      identifier: 'charDescription',
+      name: 'Char Description',
+      role: 'system',
+      content: '',
+      marker: true,
+    },
+    { identifier: 'chatHistory', name: 'Chat History', role: 'system', content: '', marker: true },
+    {
+      identifier: 'is',
+      name: 'Internal States',
+      role: 'user',
+      content: 'state',
+      injectionPosition: 1,
+      injectionDepth: 0,
+    },
+    { identifier: 'off', name: 'Off', role: 'system', content: 'off' },
+  ],
+  promptOrder: [
+    { identifier: 'main', enabled: true },
+    { identifier: 'charDescription', enabled: true },
+    { identifier: 'chatHistory', enabled: true },
+    { identifier: 'is', enabled: true },
+    { identifier: 'off', enabled: false },
+  ],
+};
+
 describe('scene setup: reading', () => {
   test('a chat with no row returns the defaults, not a 404', async () => {
     const { env, db } = makeEnv();
@@ -84,6 +130,88 @@ describe('scene setup: reading', () => {
     );
 
     expect(await loadSceneSetup(env, chatId)).toEqual(DEFAULT_SCENE_SETUP);
+  });
+});
+
+describe('scene setup: the active prompt list', () => {
+  interface PromptListPayload {
+    promptList: {
+      presetId: string;
+      presetName: string;
+      promptCount: number;
+      entries: Array<{ identifier: string; name: string; role: string; placement: string }>;
+    } | null;
+  }
+
+  async function readPayload(env: Env, chatId = 'chat-1'): Promise<PromptListPayload> {
+    return (await (await getSceneSetup(env, chatId)).json()) as PromptListPayload;
+  }
+
+  test('a chat on a prompt-list preset reports the preset name, counts and enabled entries', async () => {
+    const { env, db } = makeEnv();
+    seedChat(db);
+    seedPreset(db, 'ff', 'Freaky Frankenstein 6.0', promptListConfig);
+    exec(db, 'UPDATE chats SET preset_id = ? WHERE id = ?', 'ff', 'chat-1');
+
+    const payload = await readPayload(env);
+
+    expect(payload.promptList?.presetId).toBe('ff');
+    expect(payload.promptList?.presetName).toBe('Freaky Frankenstein 6.0');
+    expect(payload.promptList?.promptCount).toBe(5);
+    expect(payload.promptList?.entries.map((entry) => [entry.identifier, entry.placement])).toEqual([
+      ['main', 'head'],
+      ['charDescription', 'marker'],
+      ['chatHistory', 'marker'],
+      ['is', 'injected'],
+    ]);
+    expect(payload.promptList?.entries.find((entry) => entry.identifier === 'is')?.role).toBe(
+      'user',
+    );
+  });
+
+  test('a chat with no preset and no default has no prompt list', async () => {
+    const { env, db } = makeEnv();
+    seedChat(db);
+
+    expect((await readPayload(env)).promptList).toBeNull();
+  });
+
+  test('a chat with no preset of its own inherits the default preset prompt list', async () => {
+    const { env, db } = makeEnv();
+    seedChat(db);
+    exec(
+      db,
+      `INSERT INTO settings (key, value, updated_at) VALUES ('default_preset_id', 'default-ff', 0)`,
+    );
+    seedPreset(db, 'default-ff', 'Default FF', promptListConfig);
+
+    expect((await readPayload(env)).promptList?.presetName).toBe('Default FF');
+  });
+
+  test('the chat preset wins over the default preset', async () => {
+    const { env, db } = makeEnv();
+    seedChat(db);
+    exec(
+      db,
+      `INSERT INTO settings (key, value, updated_at) VALUES ('default_preset_id', 'default-ff', 0)`,
+    );
+    seedPreset(db, 'default-ff', 'Default FF', promptListConfig);
+    seedPreset(db, 'own', 'Own FF', promptListConfig);
+    exec(db, 'UPDATE chats SET preset_id = ? WHERE id = ?', 'own', 'chat-1');
+
+    expect((await readPayload(env)).promptList?.presetName).toBe('Own FF');
+  });
+
+  test('a preset without a prompt list stays null, as does a dangling preset id', async () => {
+    const { env, db } = makeEnv();
+    seedChat(db);
+    seedPreset(db, 'authored', 'Authored', { systemPrompt: 'x', prompts: [] });
+    exec(db, 'UPDATE chats SET preset_id = ? WHERE id = ?', 'authored', 'chat-1');
+
+    expect((await readPayload(env)).promptList).toBeNull();
+
+    exec(db, 'UPDATE chats SET preset_id = ? WHERE id = ?', 'deleted', 'chat-1');
+    expect((await readPayload(env)).promptList).toBeNull();
   });
 });
 
