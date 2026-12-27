@@ -134,6 +134,29 @@ describe('RichHtml rendering', () => {
     expect(html).toBe('<div><details><summary>S</summary>line</details></div>');
   });
 
+  test('collapses a double <br> inside details to one break (FF Quests/Physics blank line)', () => {
+    const html = renderRich(
+      '<details><summary>QUESTS</summary>- <b>Main:</b> one<br>\n<br>- <b>Side:</b> two</details>',
+    );
+    expect(html).toContain('- <strong>Main:</strong> one<br/>- <strong>Side:</strong> two');
+    expect(html).not.toContain('<br/><br/>');
+  });
+
+  test('leaves double breaks outside details alone', () => {
+    const html = renderRich('<div>one<br><br>two</div>');
+    expect(html).toContain('one<br/><br/>two');
+  });
+
+  test('clamps relationship card spacing to the compact scale', () => {
+    const html = renderRich(
+      '<div style="padding:15px;margin-bottom:12px;"><div style="display:flex;flex-direction:column;gap:12px;"><span>BOND: 2</span></div></div>',
+    );
+    expect(html).toContain('padding:10px');
+    expect(html).toContain('margin-bottom:6px');
+    expect(html).toContain('gap:8px');
+    expect(html).not.toContain('15px');
+  });
+
   test('keeps whitespace between inline elements and inner line breaks', () => {
     const html = renderRich('<div><b>A</b> <b>B</b><br><b>C</b></div>');
     expect(html).toBe(

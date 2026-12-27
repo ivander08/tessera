@@ -31,6 +31,9 @@ export async function getState(env: Env, chatId: string): Promise<Response> {
   // sees — including which optional sections the craft toggles turn off.
   const setup = await loadSceneSetup(env, chatId);
   const options = { bonds: setup.craft.bonds, threads: setup.craft.threads };
+  // Derived/off chats receive no state block; the viewer shows what the model receives,
+  // so it must not render one here either. The stored document still shows above.
+  const suppressed = setup.stateMode === 'derived' || setup.stateMode === 'off';
 
   const { results } = await env.DB.prepare(
     'SELECT json, updated_at FROM state WHERE chat_id = ?',
@@ -45,8 +48,8 @@ export async function getState(env: Env, chatId: string): Promise<Response> {
     updatedAt: row?.updated_at ?? null,
     // Rendered here rather than on the client so the viewer shows exactly what the model
     // receives, not an approximation of it.
-    rendered: renderStateBlock(state, 800, undefined, options),
-    tokens: estimateTokens(renderStateBlock(state, 800, undefined, options)),
+    rendered: suppressed ? '' : renderStateBlock(state, 800, undefined, options),
+    tokens: suppressed ? 0 : estimateTokens(renderStateBlock(state, 800, undefined, options)),
   });
 }
 
@@ -66,6 +69,14 @@ export async function patchState(env: Env, req: Request): Promise<Response> {
     .bind(body.chatId)
     .first<{ id: string }>();
   if (!chat) return notFound('chat not found');
+
+  // Derived state is copied from FF's header each turn; a hand edit would be overwritten
+  // by the next reply and mislead the reader into thinking it stuck.
+  if ((await loadSceneSetup(env, body.chatId)).stateMode === 'derived') {
+    return badRequest(
+      'world state is derived from the FF header for this chat — switch the mode to edit it by hand',
+    );
+  }
 
   // The edit merges over what the next turn will read, not over the live row: the live row
   // is overwritten every turn and after a swipe can describe a version that has left the

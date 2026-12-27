@@ -3,8 +3,9 @@ import { pathSeqsAfter, VISIBLE_PATH_SEQ_CTE } from '../branch';
 import { summarize } from './summarize';
 import { extractFacts } from './extract';
 import { consolidate, SCENES_PER_ARC } from './consolidate';
-import { loadCheapModel } from '../cheap';
+import { cheapFrom } from '../cheap';
 import { loadSceneSetup } from '../scene';
+import { settingsForChat } from './settings';
 
 /**
  * Memory maintenance: the wiring that makes summarization actually happen.
@@ -38,8 +39,9 @@ export async function scheduleMemory(env: Env, chatId: string): Promise<void> {
     if ((await loadSceneSetup(env, chatId)).memoryMode === 'box') return;
 
     // No cheap model means no summarization. Bailing here rather than inside the job
-    // keeps a failing job out of the queue entirely.
-    if (!(await loadCheapModel(env))) return;
+    // keeps a failing job out of the queue entirely. Resolved for THIS chat: its preset
+    // may name a cheap pair the default preset lacks (and vice versa).
+    if (!cheapFrom(await settingsForChat(env, chatId))) return;
 
     // Active rows only, and only the ones on the visible path: a swiped-away alternative
     // is not part of the story and must never be summarized.
@@ -125,7 +127,10 @@ const JOBS_PER_WAKE = 4;
  */
 export async function runPendingMemoryJob(env: Env): Promise<void> {
   try {
-    if (!(await loadCheapModel(env))) return;
+    // No global cheap-model gate: jobs resolve their pair per chat inside
+    // summarize/extract, and a gate on the default preset both leaked the wrong model
+    // into the decision and could stall every chat behind one model-less preset. A job
+    // whose chat has no cheap pair fails explicitly below instead of blocking the queue.
 
     // Reclaim anything whose owner was evicted mid-run BEFORE draining, so a job stranded
     // by a warm isolate that never cold-starts is picked up rather than sitting claimed
@@ -147,6 +152,11 @@ export async function runPendingMemoryJob(env: Env): Promise<void> {
       // `start` renews the lease and fences on the attempts counter, so a superseded
       // isolate cannot finish a job another one has already taken over.
       if (!(await start(env, job, 60_000))) return;
+
+      if (!cheapFrom(await settingsForChat(env, job.chat_id))) {
+        await finish(env, job.id, 'failed', undefined, 'no cheap model configured for this chat');
+        continue;
+      }
 
       await runJob(env, job);
     }

@@ -312,6 +312,20 @@ export default function Chat() {
   const settings = useAsync(() => apiJson<Record<string, string>>('/api/settings'), []);
   const steers = [...parseSteers(settings.data?.steers), ...BUILTIN_STEERS];
 
+  // Derived/off chats draw neither the scene bar nor the per-turn scene line: FF's own
+  // header is the visible clock, and a second line under every reply is the duplication
+  // those modes exist to remove. Visibility follows stateMode alone (an automatic chat on
+  // an FF preset keeps both lines until its mode is flipped).
+  const sceneSetup = useAsync(
+    () =>
+      apiJson<{ setup: { stateMode: 'automatic' | 'manual' | 'derived' | 'off' } }>(
+        `/api/chats/${encodeURIComponent(id)}/scene`,
+      ),
+    [id],
+  );
+  const hideScene =
+    sceneSetup.data?.setup.stateMode === 'derived' || sceneSetup.data?.setup.stateMode === 'off';
+
   // Which edges of the chip row hide content, written straight onto the row as data
   // attributes rather than into component state: a scroll handler firing setState on
   // every pixel would re-render the whole transcript for two booleans. The row hides its
@@ -1567,7 +1581,7 @@ export default function Chat() {
       {/* The scene, always visible. This is the one fact about a roleplay scene you want
           while reading rather than by opening something — it is what tells you the
           narrator has drifted. Replaces the chip that only said "Set the scene". */}
-      <SceneBar state={sceneNow} onOpen={() => setPanel('state')} />
+      {!hideScene && <SceneBar state={sceneNow} onOpen={() => setPanel('state')} />}
 
       {/* `role="log"` so a screen reader knows this is the transcript; `aria-busy`
           while a turn streams so it does not narrate every frame, and one polite
@@ -1603,7 +1617,7 @@ export default function Chat() {
             }
             cast={message.role === 'user' ? undefined : voices}
             macros={macroContext}
-            sceneState={stateAt.get(message.id)}
+            sceneState={hideScene ? null : stateAt.get(message.id)}
             // The cap belongs to the scene's opening, which is the first row of the whole
             // path. Index 0 is the whole path's first row only once nothing older is left
             // to fetch — while `hasMore` is true, index 0 is just the top of the window.

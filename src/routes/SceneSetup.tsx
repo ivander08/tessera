@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { apiJson } from '../lib/api';
 import { messageOf, useAsync } from '../lib/hooks';
@@ -22,7 +22,25 @@ interface CharacterDetail {
 }
 
 /** The steps, in order. The wizard is short enough that the whole list is the navigation. */
-const STEPS = ['Opening', 'Date/Time', 'World state'] as const;
+const STEP_LABELS = {
+  preset: 'Preset & persona',
+  opening: 'Opening',
+  datetime: 'Date/Time',
+  world: 'World state',
+} as const;
+type StepKey = keyof typeof STEP_LABELS;
+
+interface PresetRow {
+  id: string;
+  name: string;
+  prompt_count?: number;
+  is_default?: number | boolean;
+}
+
+interface PersonaRow {
+  id: string;
+  name: string;
+}
 
 /**
  * Starting a scene.
@@ -51,17 +69,76 @@ export default function SceneSetup() {
   const [failure, setFailure] = useState<string | null>(null);
   const toast = useToast();
 
-  async function start() {
+  const presets = useAsync(() => apiJson<PresetRow[]>('/api/presets'), []);
+  const personas = useAsync(() => apiJson<PersonaRow[]>('/api/personas'), []);
+  const [presetId, setPresetId] = useState<string | null>(null);
+  const [presetTouched, setPresetTouched] = useState(false);
+  const [personaId, setPersonaId] = useState('');
+
+  /**
+   * Picks a preset, applying the prompt-list defaults a prompt-list preset implies:
+   * derived world state and no opening seed. Both stay overridable on the World state
+   * step — the wizard warns, it does not lock.
+   */
+  function pickPreset(id: string | null, rows: PresetRow[] = presets.data ?? []) {
+    setPresetId(id);
+    setPresetTouched(true);
+    const picked = id ? rows.find((row) => row.id === id) : undefined;
+    if (picked && (picked.prompt_count ?? 0) > 0) {
+      setSetup((current) => ({ ...current, stateMode: 'derived', generateOpeningState: false }));
+    } else {
+      setSetup((current) =>
+        current.stateMode === 'derived' ? { ...current, stateMode: 'automatic' } : current,
+      );
+    }
+  }
+
+  // Pre-select the default preset, once, until the reader touches the picker.
+  useEffect(() => {
+    if (presetTouched || !presets.data) return;
+    const fallback = presets.data.find((row) => row.is_default);
+    if (fallback) pickPreset(fallback.id, presets.data);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presets.data, presetTouched]);
+
+  const selectedPreset = presets.data?.find((row) => row.id === presetId);
+  const selectedIsPromptList = (selectedPreset?.prompt_count ?? 0) > 0;
+  const derivedActive = selectedIsPromptList && setup.stateMode === 'derived';
+
+  // Date/Time exists to set the extractor's epoch; in derived mode FF's header is the
+  // clock, so the step is hidden rather than answered pointlessly.
+  const steps: StepKey[] = derivedActive
+    ? ['preset', 'opening', 'world']
+    : ['preset', 'opening', 'datetime', 'world'];
+  useEffect(() => {
+    if (step >= steps.length) setStep(steps.length - 1);
+  }, [step, steps.length]);
+  const currentKey = steps[step] ?? 'preset';
+  const last = step === steps.length - 1;
+
+  async function start(skip = false) {
     setBusy(true);
     setFailure(null);
     try {
       // Order matters: the chat has to exist before a setup row can reference it — but the
       // setup rides IN the create request rather than following it as a PATCH. The opening
       // seed is fired from creation behind `waitUntil`, so a second request would race it
-      // and the seed would read the defaults, leaving the scene's epoch unset.
+      // and the seed would read the defaults, leaving the scene's epoch unset. Preset and
+      // persona ride along the same way: attached at birth, before the first turn prices
+      // the head. Skip discards every pick and sends plain defaults, as it always has.
       const chat = await apiJson<{ id: string }>('/api/chats', {
         method: 'POST',
-        body: JSON.stringify({ characterId: id, greetingIndex: opening, setup }),
+        body: JSON.stringify(
+          skip
+            ? { characterId: id, greetingIndex: opening, setup: { ...DEFAULT_SCENE_SETUP } }
+            : {
+                characterId: id,
+                greetingIndex: opening,
+                setup,
+                ...(presetId ? { presetId } : {}),
+                ...(personaId ? { personaId } : {}),
+              },
+        ),
       });
       toast.success('Scene started.');
       navigate(`/chat/${chat.id}`);
@@ -73,7 +150,6 @@ export default function SceneSetup() {
   }
 
   const shown = data?.card?.nickname || data?.name || 'Character';
-  const last = step === STEPS.length - 1;
 
   return (
     <>
@@ -89,7 +165,7 @@ export default function SceneSetup() {
             <div>
               <h1 className="title">{shown}</h1>
               <p className="sheet-sub" style={{ margin: 0 }}>
-                Step {step + 1} of {STEPS.length} · {STEPS[step]}
+                Step {step + 1} of {steps.length} · {STEP_LABELS[currentKey]}
               </p>
             </div>
           </div>
@@ -101,7 +177,67 @@ export default function SceneSetup() {
 
         {data && (
           <>
-            {step === 0 && (
+            {currentKey === 'preset' && (
+              <section className="section">
+                <span className="eyebrow">Preset &amp; persona</span>
+                <p className="form-hint" style={{ marginBottom: 10 }}>
+                  Chosen now because both shape the first request: a preset decides whose
+                  prompt rules the scene, and a persona is fixed for the chat's life. Attaching
+                  either later still works, but rewrites the cached head.
+                </p>
+
+                <label className="form-row">
+                  <span className="form-label">
+                    <span>Preset</span>
+                    <span className="form-hint">
+                      Generation settings and prompt structure for this scene.
+                    </span>
+                  </span>
+                  <select
+                    className="field"
+                    value={presetId ?? ''}
+                    onChange={(event) => pickPreset(event.target.value || null)}
+                  >
+                    <option value="">None (global settings)</option>
+                    {(presets.data ?? []).map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="form-row" style={{ marginTop: 12 }}>
+                  <span className="form-label">
+                    <span>Persona</span>
+                    <span className="form-hint">Who you are in this scene, if anyone.</span>
+                  </span>
+                  <select
+                    className="field"
+                    value={personaId}
+                    onChange={(event) => setPersonaId(event.target.value)}
+                  >
+                    <option value="">No persona</option>
+                    {(personas.data ?? []).map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {selectedIsPromptList && (
+                  <div className="note" style={{ marginTop: 14 }}>
+                    <strong>{selectedPreset?.name}</strong> owns the prompt: the "How it's
+                    written" craft settings won't be sent while it's active, and world state
+                    is derived from the header it writes each turn — memory still dates
+                    facts from that clock. You can change the mode on the World state step.
+                  </div>
+                )}
+              </section>
+            )}
+
+            {currentKey === 'opening' && (
               <section className="section">
                 <span className="eyebrow">Which opening</span>
                 <p className="form-hint" style={{ marginBottom: 10 }}>
@@ -112,7 +248,7 @@ export default function SceneSetup() {
               </section>
             )}
 
-            {step === 1 && (
+            {currentKey === 'datetime' && (
               <section className="section">
                 <span className="eyebrow">How time moves</span>
                 <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
@@ -160,7 +296,7 @@ export default function SceneSetup() {
               </section>
             )}
 
-            {last && (
+            {currentKey === 'world' && (
               <section className="section">
                 <span className="eyebrow">World state</span>
                 <p className="form-hint" style={{ marginBottom: 10 }}>
@@ -192,12 +328,19 @@ export default function SceneSetup() {
 
                 <label
                   className="pick-row"
-                  style={{ marginTop: 10, opacity: setup.stateMode === 'off' ? 0.5 : 1 }}
+                  style={{
+                    marginTop: 10,
+                    opacity: setup.stateMode === 'off' || setup.stateMode === 'derived' ? 0.5 : 1,
+                  }}
                 >
                   <input
                     type="checkbox"
-                    checked={setup.generateOpeningState && setup.stateMode !== 'off'}
-                    disabled={setup.stateMode === 'off'}
+                    checked={
+                      setup.generateOpeningState &&
+                      setup.stateMode !== 'off' &&
+                      setup.stateMode !== 'derived'
+                    }
+                    disabled={setup.stateMode === 'off' || setup.stateMode === 'derived'}
                     onChange={(event) =>
                       setSetup({ ...setup, generateOpeningState: event.target.checked })
                     }
@@ -236,7 +379,7 @@ export default function SceneSetup() {
               <button
                 type="button"
                 className="btn quiet"
-                onClick={() => void start()}
+                onClick={() => void start(true)}
                 disabled={busy}
                 title="Start with the defaults: the clock is managed for you, state tracked automatically."
               >

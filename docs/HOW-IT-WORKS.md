@@ -84,6 +84,7 @@ structure and is independent of the model entirely.
 | `regexScripts` | ✅ | prompt-side in `buildPrompt`; display-side in `listMessages` (`src/lib/presets/regexScripts.ts`) |
 | `reasoningEffort` | ✅ | narrator `reasoning_effort` when set (`turn.ts` → provider) |
 | `proseBans` | ✅ | merged into the prose guard's `bans` (`worker/src/prose/repair.ts`) |
+| `cheapProvider` / `cheapModel` | ✅ | side-channels **for chats on that preset**: state updates, memory jobs, prose repair — resolved per chat via `settingsForChat`, so a chat's preset names its own pair and the default preset only serves chats with no preset of their own |
 
 `banEmojis` and `trimIncompleteSentences` were removed earlier: stored, edited, and never
 read by anything, which is worse than no control at all. `impersonate` falls back to its
@@ -112,6 +113,19 @@ panel names the owning preset, keeps the controls visible but disabled (stored v
 are kept for when a preset without a prompt list is selected), and its "What the model is
 told" tab lists the preset's enabled entries and their placements instead of the craft
 blocks. The prose guard's own controls still apply.
+
+Prompt-list presets are chosen at chat birth in the scene-setup wizard's first step
+("Preset & persona", default preset pre-selected): picking one shows this same warning
+and pre-sets derived world state (below), and the preset and persona ride in the create
+request, so the head is priced once, on the first turn, rather than rewritten when they
+are attached later.
+
+**Preferred response length** for a prompt-list preset lives in the preset editor: four
+fields (min/max paragraphs, min/max words) parse the range stated by the stack's Total
+Output Length prompt and write edits back into that stored prompt text, separators and
+wording preserved. The prompt text itself is editable in the prompt list (open an entry)
+and remains the single source of truth both lenses read. Changing the numbers changes
+the head once per edit — one cache miss, then stable.
 
 > **Position note.** The content policy is deliberately in the **tail**, not the
 > prefix. Measured against the local model: the same text in the prefix was refused;
@@ -524,6 +538,15 @@ rejected outright.
 
 Bonds sort by key and drop zero values; threads sort by text. Both shed **first** when
 the state block is over budget — they are the least load-bearing tracked facts.
+
+**Derived mode (`stateMode: 'derived'`)** exists for Freaky Frankenstein chats: FF already
+writes the scene clock as the first line of every reply, so Tessera copies that header's
+time into the same per-message snapshot verbatim — no extractor call, no state block in
+the prompt tail, no scene bar or per-turn scene line. Memory still dates facts and
+summaries from the snapshot, which is the one thing memory reads from world state. A
+reply without a parseable header skips its snapshot (ranges scan for the outermost
+existing readings); fantasy-era dates are stored raw. Manual edits are refused in
+derived mode (the next header would overwrite them).
 
 **The meters render regardless of the toggle.** With tracking off the engine is not
 asked to maintain them, so they stay empty and the add controls are the only way to

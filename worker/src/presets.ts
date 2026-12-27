@@ -83,7 +83,8 @@ export async function listPresets(env: Env): Promise<Response> {
               END,
               0
             ) AS prompt_count,
-            (config_json IS NOT NULL) AS has_config
+            (config_json IS NOT NULL) AS has_config,
+            ((SELECT value FROM settings WHERE key = 'default_preset_id') = presets.id) AS is_default
        FROM presets ORDER BY created_at DESC`,
   ).all();
   return json(results);

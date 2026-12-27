@@ -42,8 +42,14 @@ export interface SceneSetup {
    * the format; `parseStateTime` handles ordering where a value happens to be a full date.
    */
   startDate: string;
-  /** Who maintains the world state. */
-  stateMode: 'automatic' | 'manual' | 'off';
+  /**
+   * Who maintains the world state.
+   *
+   * `derived` copies the clock out of Freaky Frankenstein's own header line after each
+   * reply: no extractor call, no prompt injection, no scene line — but the per-message
+   * snapshot still lands where memory reads its dates from.
+   */
+  stateMode: 'automatic' | 'manual' | 'derived' | 'off';
   /**
    * Where the prompt's memory comes from.
    *
@@ -362,6 +368,12 @@ export const STATE_MODE_OPTIONS: Array<{
     value: 'manual',
     label: 'Manual',
     description: 'It still runs, but you can correct anything in the world state panel.',
+  },
+  {
+    value: 'derived',
+    label: 'Derived (FF header)',
+    description:
+      'For Freaky Frankenstein presets: the clock is copied from the header the narrator writes each turn. Nothing is injected and no scene line is drawn; memory keeps its dates.',
   },
   {
     value: 'off',

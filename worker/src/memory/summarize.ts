@@ -137,6 +137,9 @@ export async function summarize(
         'third-person past-tense prose with no dialogue and no quoted lines.',
       ].join('\n'),
       maxTokens: 1400,
+      // Same per-chat settings as the first attempt — the retry previously fell back to
+      // the default preset's cheap pair, a different model than the one that just failed.
+      settings,
     });
     const second = retry.text.trim();
     // Keep the retry only when it is better. A retry that is also scene prose, or empty,

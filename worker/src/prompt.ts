@@ -403,6 +403,9 @@ export async function buildPrompt(
     buildStateBlock(env, chat.id, calibration, options.statePoint, {
       bonds: setup.craft.bonds,
       threads: setup.craft.threads,
+      // Derived/off chats keep their snapshots for memory dating but never inject them:
+      // FF's own header is the clock of record in the prompt.
+      stateMode: setup.stateMode,
     }),
   ]);
 
@@ -829,8 +832,9 @@ async function buildStateBlock(
   chatId: string,
   calibration: number,
   point: StatePoint,
-  options: { bonds?: boolean; threads?: boolean },
+  options: { bonds?: boolean; threads?: boolean; stateMode?: SceneSetup['stateMode'] },
 ): Promise<string> {
+  if (options.stateMode === 'derived' || options.stateMode === 'off') return '';
   try {
     const state = await loadStateForTurn(env, chatId, point);
     return renderStateBlock(state, Math.round(800 * calibration), undefined, options);

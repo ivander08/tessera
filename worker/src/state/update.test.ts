@@ -27,6 +27,7 @@ afterEach(() => {
 interface Sent {
   system: string;
   user: string;
+  model?: string;
 }
 
 function makeEnv(): { env: Env; db: Database; sent: Sent[] } {
@@ -75,12 +76,13 @@ function makeEnv(): { env: Env; db: Database; sent: Sent[] } {
 function stubProvider(sent: Sent[], reply: string): void {
   globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as {
+      model?: string;
       messages: Array<{ role: string; content: string }>;
       response_format?: unknown;
     };
     const system = body.messages.find((m) => m.role === 'system')?.content ?? '';
     const user = body.messages.find((m) => m.role === 'user')?.content ?? '';
-    sent.push({ system, user });
+    sent.push({ system, user, model: body.model });
 
     // The JSON path, so the `response_format` request is exercised too.
     expect(body.response_format).toEqual({ type: 'json_object' });
@@ -95,6 +97,76 @@ function stubProvider(sent: Sent[], reply: string): void {
 const setupWith = (pace: SceneSetup['timePace']): SceneSetup => ({
   ...DEFAULT_SCENE_SETUP,
   timePace: pace,
+});
+
+describe('updateState: the chat preset owns the cheap pair', () => {
+  test('a chat on a preset with its own cheap model maintains state with that model, not the default/settings one', async () => {
+    const { env, db, sent } = makeEnv();
+    exec(
+      db,
+      `INSERT INTO presets (id, name, knobs_json, config_json, created_at, updated_at)
+       VALUES ('ff', 'FF', '{}', ?, 0, 0)`,
+      JSON.stringify({
+        provider: 'openrouter',
+        model: 'narrator/model',
+        cheapProvider: 'openrouter',
+        cheapModel: 'chat-cheap/model',
+      }),
+    );
+    exec(db, 'UPDATE chats SET preset_id = ? WHERE id = ?', 'ff', 'chat-1');
+    stubProvider(sent, '{"time":"Wednesday, February 19, 2025, 19:01"}');
+
+    const result = await updateState(
+      env,
+      'chat-1',
+      { user: 'u', assistant: 'a' },
+      setupWith('auto'),
+    );
+
+    expect(result.applied).toBe(true);
+    expect(sent).toHaveLength(1);
+    // Settings stub offers test/model and no cheap pair; the request must carry the
+    // chat preset's cheap model instead.
+    expect(sent[0].model).toBe('chat-cheap/model');
+  });
+});
+
+describe('updateState: derived mode', () => {
+  const derivedSetup: SceneSetup = { ...DEFAULT_SCENE_SETUP, stateMode: 'derived' };
+  const header =
+    '[ 🕰️ Time 7:01 PM | 🗓️ Day #1 - Wednesday, February 19, 2025 AD | 📍 UNTAR Sports Hall - Main Court, Jakarta | ⛅ Humid, 82°F ]';
+
+  test('copies the FF header clock into state with no model call', async () => {
+    const { env, sent } = makeEnv();
+    stubProvider(sent, '{}');
+
+    const result = await updateState(
+      env,
+      'chat-1',
+      { user: 'Hi.', assistant: `${header}\nThe whistle blows.` },
+      derivedSetup,
+    );
+
+    expect(result.applied).toBe(true);
+    expect(sent).toHaveLength(0);
+    expect((await loadState(env, 'chat-1')).time).toBe('Wednesday, February 19, 2025, 19:01');
+  });
+
+  test('a reply without the header skips the turn and writes nothing', async () => {
+    const { env, sent } = makeEnv();
+    stubProvider(sent, '{}');
+
+    const result = await updateState(
+      env,
+      'chat-1',
+      { user: 'Hi.', assistant: 'The whistle blows.' },
+      derivedSetup,
+    );
+
+    expect(result.applied).toBe(false);
+    expect(sent).toHaveLength(0);
+    expect((await loadState(env, 'chat-1')).time).toBeUndefined();
+  });
 });
 
 describe('updateState: the pace rule', () => {

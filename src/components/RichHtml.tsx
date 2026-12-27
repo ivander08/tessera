@@ -577,12 +577,60 @@ function trimBlockChildren(children: RichHtmlNode[]): RichHtmlNode[] {
   return out;
 }
 
+/**
+ * Collapses runs of `<br>`s (separated only by blank text) inside a container to one.
+ *
+ * FF's templates end some lines with an explicit `<br>` (Quests Main, Physics Env) and
+ * the Stack Bullets script then adds a second `<br>` before the next bullet — two breaks
+ * render a blank line that neighbouring sections (whose templates carry no trailing
+ * `<br>`) do not have. That authoring accident, not intent, made the spacing uneven.
+ * Scoped to `<details>` containers: pop-in graphics and letters may legitimately want
+ * the paragraph break a double `<br>` gives them.
+ */
+function collapseBrRuns(children: RichHtmlNode[]): RichHtmlNode[] {
+  const out: RichHtmlNode[] = [];
+  let index = 0;
+  while (index < children.length) {
+    const node = children[index];
+    out.push(node);
+    index += 1;
+    if (!isLineBreak(node)) continue;
+    // Swallow the rest of the run: further breaks and the blank text between them.
+    while (index < children.length && (isLineBreak(children[index]) || isBlankText(children[index]))) {
+      if (isLineBreak(children[index])) {
+        index += 1;
+        break;
+      }
+      index += 1;
+    }
+    // One blank-text separator may remain if the run ended at content; loop handles it.
+    while (index < children.length && isLineBreak(children[index])) index += 1;
+  }
+  return out;
+}
+
 function renderNodes(nodes: RichHtmlNode[], keyPrefix: string): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}-${index}`;
     if (node.type === 'text') return <Fragment key={key}>{node.text}</Fragment>;
     return renderElement(node, key);
   });
+}
+
+/**
+ * Relationship/lust cards carry FF's airy authored spacing inline (15px padding, 12px
+ * margins and gaps) while every text section around them sits tight — the cards read as
+ * holes in the panel. Clamp those exact values on divs to a compact scale; all other
+ * declarations pass through untouched, and a future FF spacing change simply misses the
+ * clamp instead of breaking.
+ */
+function clampCardSpacing(node: RichHtmlNodeElement): CSSProperties {
+  if (node.tag !== 'div') return node.style;
+  const style = { ...node.style } as Record<string, string>;
+  if (style.marginBottom === '12px') style.marginBottom = '6px';
+  if (style.padding === '15px') style.padding = '10px';
+  if (style.gap === '12px') style.gap = '8px';
+  return style as CSSProperties;
 }
 
 function renderElement(node: RichHtmlNodeElement, key: string): ReactNode {
@@ -598,9 +646,10 @@ function renderElement(node: RichHtmlNodeElement, key: string): ReactNode {
   }
 
   if (BLOCK_TAGS[node.tag] === true) children = trimBlockChildren(children);
+  if (node.tag === 'details') children = collapseBrRuns(children);
 
   const rendered = renderNodes(children, `${key}-c`);
-  const style = node.style;
+  const style = clampCardSpacing(node);
 
   switch (node.tag) {
     case 'details':

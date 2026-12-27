@@ -1,4 +1,6 @@
 import { complete, parseJsonReply } from '../cheap';
+import { settingsForChat } from '../memory/settings';
+import { parseFfHeader } from './header';
 import { EMPTY_STATE, validatePatch } from '../../../src/lib/state/schema';
 import { parseStateTime } from './time';
 import { loadPathTail, visiblePathCte } from '../branch';
@@ -225,6 +227,16 @@ export async function updateState(
   try {
     const current = await loadStateForTurn(env, chatId, point ?? { seq: null, inclusive: true });
 
+    // Derived mode: FF's header is the clock of record, copied verbatim. No model call —
+    // the snapshot below is the same write the extractor path makes, so memory dating is
+    // unchanged; only the provenance differs. A reply with no header skips the turn:
+    // memory scans the range for outermost existing readings, so sparse gaps are safe.
+    if (setup.stateMode === 'derived') {
+      const header = parseFfHeader(lastExchange.assistant);
+      if (!header) return { applied: false, reason: 'no FF header in reply' };
+      return applyPatch(env, chatId, current, { time: header.time }, setup, messageId);
+    }
+
     const reply = await complete(env, {
       system: buildSystemPrompt(setup),
       user: [
@@ -239,6 +251,10 @@ export async function updateState(
       ].join('\n'),
       maxTokens: 2048,
       json: true,
+      // The chat's own preset names the side-channel pair. Without this, `complete`
+      // resolves the DEFAULT preset, so a chat on Freaky Frankenstein (cheap = its
+      // narrator GLM) quietly maintained state with muse-ember from "New preset".
+      settings: await settingsForChat(env, chatId),
     });
 
     // Fences are stripped by `parseJsonReply`. A model that wraps valid JSON in a
@@ -256,6 +272,28 @@ export async function updateState(
     // earlier design split the job — the model counted elapsed minutes and code added
     // them — which was more moving parts than the problem needs, and left a free-text
     // stored value permanently un-advanceable because there was nothing to add to.
+    return applyPatch(env, chatId, current, patch, setup, messageId);
+  } catch (error) {
+    // Missing cheap model, no API key, provider down, D1 unavailable: all of it is
+    // "no update this turn", not a broken chat.
+    return { applied: false, reason: messageOf(error) };
+  }
+}
+
+/**
+ * Validates one proposed patch against the stored document and writes it, guarded by the
+ * backwards-clock rule. Shared by the extractor path and the derived (FF header) path so
+ * both provenance routes land identical snapshots — memory reads `state_json.time` and
+ * cannot tell, and must not need to.
+ */
+async function applyPatch(
+  env: Env,
+  chatId: string,
+  current: WorldState,
+  patch: unknown,
+  setup: SceneSetup,
+  messageId?: string | null,
+): Promise<{ applied: boolean; reason?: string }> {
     const result = validatePatch(current, patch);
     if (!result.ok) return { applied: false, reason: result.reason };
 
@@ -306,11 +344,6 @@ export async function updateState(
     }
 
     return { applied: true };
-  } catch (error) {
-    // Missing cheap model, no API key, provider down, D1 unavailable: all of it is
-    // "no update this turn", not a broken chat.
-    return { applied: false, reason: messageOf(error) };
-  }
 }
 
 /**
@@ -338,6 +371,13 @@ export async function seedOpeningState(
     // Nothing to seed from, and a call with no user text is a wasted one.
     if (openingContent.trim().length === 0) return { applied: false, reason: 'no greeting' };
 
+    // Derived mode takes its clock from the narrator's first header; a greeting is card
+    // text the narrator did not write, and seeding it would spend a call to invent a
+    // reading FF will supersede on the first reply.
+    if (setup.stateMode === 'derived') {
+      return { applied: false, reason: 'derived mode: no header at the opening' };
+    }
+
     const reply = await complete(env, {
       system: `${buildSystemPrompt(setup)}\n${openingRule(setup)}`,
       user: [
@@ -355,6 +395,7 @@ export async function seedOpeningState(
       ].join('\n'),
       maxTokens: 2048,
       json: true,
+      settings: await settingsForChat(env, chatId),
     });
 
     let patch: unknown;

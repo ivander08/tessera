@@ -6,7 +6,10 @@ import {
   applyGlmFlashProfile,
   defaultImportedConfig,
   detectFamily,
+  findOutputLengthPrompt,
   importFreakyPreset,
+  parseOutputLength,
+  rewriteOutputLength,
 } from './ffImport';
 import type { PresetPrompt } from './promptList';
 
@@ -232,6 +235,10 @@ describe('applyGlmFlashProfile', () => {
     expect(knobs).toEqual({ temperature: 0.9, top_p: 0.95 });
     expect(next.provider).toBe('opencode-go');
     expect(next.model).toBe('glm-5.3-flash');
+    // Explicit cheap pair: side-channel work must not drift onto another model when the
+    // narrator pair is edited later.
+    expect(next.cheapProvider).toBe('opencode-go');
+    expect(next.cheapModel).toBe('glm-5.3-flash');
     expect(next.reasoning).toBe(true);
     expect(next.reasoningEffort).toBe('high');
     expect(next.maxTokens).toBe(16384);
@@ -282,6 +289,58 @@ describe('applyGlmFlashProfile', () => {
     expect(next.prompts).toEqual(config.prompts);
     expect(next.proseBans).toEqual([...FF_BANNED_WORDS_60]);
     expect(next.proseBans?.length).toBe(33);
+  });
+});
+
+describe('output length parse/rewrite', () => {
+  const ff5 =
+    '-AI Response Length: 4 to 8 paragraphs, 400 to 600 words (excluding headers, rpg, and internal states blocks- prose only). Does not have to be exact but close enough.';
+  const ff6 =
+    'response length: approx 4-8 paragraphs 400-600 words, header and state blocks excluded\noverride: ignore prior chat response lengths';
+
+  test('parses both the FF5 "to" shape and the FF6 hyphen shape', () => {
+    expect(parseOutputLength(ff5)).toEqual({
+      minParagraphs: 4,
+      maxParagraphs: 8,
+      minWords: 400,
+      maxWords: 600,
+    });
+    expect(parseOutputLength(ff6)).toEqual({
+      minParagraphs: 4,
+      maxParagraphs: 8,
+      minWords: 400,
+      maxWords: 600,
+    });
+    expect(parseOutputLength('no range stated here')).toBeNull();
+  });
+
+  test('rewrite replaces only the four numbers, preserving separators and wording', () => {
+    const range = { minParagraphs: 6, maxParagraphs: 10, minWords: 500, maxWords: 800 };
+    expect(rewriteOutputLength(ff5, range)).toBe(
+      '-AI Response Length: 6 to 10 paragraphs, 500 to 800 words (excluding headers, rpg, and internal states blocks- prose only). Does not have to be exact but close enough.',
+    );
+    expect(rewriteOutputLength(ff6, range)).toBe(
+      'response length: approx 6-10 paragraphs 500-800 words, header and state blocks excluded\noverride: ignore prior chat response lengths',
+    );
+    expect(rewriteOutputLength('no range', range)).toBeNull();
+  });
+
+  test('finds the prompt by its stable identifier, then by name', () => {
+    const byId = {
+      identifier: '019f62e8-892f-7012-98b4-8de29f11aa1d',
+      name: 'Anything',
+      role: 'system' as const,
+      content: ff5,
+    };
+    const byName = {
+      identifier: 'fresh-id',
+      name: '📝Total Output Length🚦',
+      role: 'system' as const,
+      content: ff5,
+    };
+    expect(findOutputLengthPrompt([byId])?.identifier).toBe(byId.identifier);
+    expect(findOutputLengthPrompt([byName])?.identifier).toBe('fresh-id');
+    expect(findOutputLengthPrompt([])).toBeUndefined();
   });
 });
 

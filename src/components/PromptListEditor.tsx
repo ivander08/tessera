@@ -7,18 +7,23 @@ import type {
 /**
  * The toggle list for an imported SillyTavern / Freaky Frankenstein prompt stack.
  *
- * Only `enabled` flags are edited: the prompt text is stored verbatim and is read-only
- * here. Rows keep the preset's own order, and a search box is provided because FF 5.6 has
- * 65 entries.
+ * `enabled` flags are edited here, and so is the prompt text itself when the caller
+ * passes `onPromptsChange`: FF's own prompts invite tweaking (its Total Output Length
+ * toggle says so in its opening comment), and the stored stack is the reader's copy to
+ * edit. Without the callback the text stays read-only, as it was when this editor only
+ * previewed entries. Rows keep the preset's own order, and a search box is provided
+ * because FF 5.6 has 65 entries.
  */
 export function PromptListEditor({
   prompts,
   order,
   onChange,
+  onPromptsChange,
 }: {
   prompts: PresetPrompt[];
   order: PresetPromptOrderEntry[];
   onChange: (next: PresetPromptOrderEntry[]) => void;
+  onPromptsChange?: (next: PresetPrompt[]) => void;
 }) {
   const [filter, setFilter] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
@@ -73,8 +78,10 @@ export function PromptListEditor({
         </span>
       </div>
       <p className="form-hint" style={{ marginTop: 0 }}>
-        Imported from the preset file. Toggling changes only whether an entry is sent —
-        the prompt text is kept verbatim, never edited.
+        Imported from the preset file. Toggling changes only whether an entry is sent
+        {onPromptsChange
+          ? ' — open an entry to edit its text; edits save with the preset.'
+          : ' — the prompt text is kept verbatim.'}
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -134,14 +141,38 @@ export function PromptListEditor({
                   </button>
                 )}
               </div>
-              {open && (
-                <pre
-                  className="md-pre"
-                  style={{ marginTop: 8, maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap' }}
-                >
-                  {prompt.content}
-                </pre>
-              )}
+              {open &&
+                (onPromptsChange ? (
+                  <textarea
+                    className="field"
+                    aria-label={`Edit ${prompt.name} prompt text`}
+                    rows={12}
+                    style={{
+                      marginTop: 8,
+                      width: '100%',
+                      fontFamily: 'var(--font-data)',
+                      fontSize: 'var(--text-xs)',
+                      lineHeight: 1.5,
+                    }}
+                    value={prompt.content}
+                    onChange={(event) =>
+                      onPromptsChange(
+                        prompts.map((candidate) =>
+                          candidate.identifier === prompt.identifier
+                            ? { ...candidate, content: event.target.value }
+                            : candidate,
+                        ),
+                      )
+                    }
+                  />
+                ) : (
+                  <pre
+                    className="md-pre"
+                    style={{ marginTop: 8, maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap' }}
+                  >
+                    {prompt.content}
+                  </pre>
+                ))}
             </div>
           );
         })}

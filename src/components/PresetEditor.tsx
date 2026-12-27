@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiJson } from '../lib/api';
 import type { ModelInfo } from '../lib/apiTypes';
 import { messageOf, useAsync, useUnsavedGuard } from '../lib/hooks';
@@ -8,7 +8,14 @@ import {
   type PresetConfig,
   type PresetReasoningEffort,
 } from '../lib/presets/presetConfig';
-import { applyGlmFlashProfile } from '../lib/presets/ffImport';
+import {
+  applyGlmFlashProfile,
+  findOutputLengthPrompt,
+  parseOutputLength,
+  rewriteOutputLength,
+  type OutputLengthRange,
+} from '../lib/presets/ffImport';
+import type { PresetPrompt, PresetPromptOrderEntry } from '../lib/presets/promptList';
 import { KnobEditor } from './KnobEditor';
 import { PromptListEditor } from './PromptListEditor';
 import { useToast } from './Toast';
@@ -36,6 +43,126 @@ export interface PresetSummary {
   prompt_count?: number;
   /** SQLite 0/1, not a boolean — the column is an `(x IS NOT NULL)` expression. */
   has_config: number;
+}
+
+function lengthFieldStrings(range: OutputLengthRange | null): Record<keyof OutputLengthRange, string> {
+  return {
+    minParagraphs: range ? String(range.minParagraphs) : '',
+    maxParagraphs: range ? String(range.maxParagraphs) : '',
+    minWords: range ? String(range.minWords) : '',
+    maxWords: range ? String(range.maxWords) : '',
+  };
+}
+
+function lengthRangeFromFields(
+  fields: Record<keyof OutputLengthRange, string>,
+): OutputLengthRange | null {
+  const read = (value: string) => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  };
+  const minParagraphs = read(fields.minParagraphs);
+  const maxParagraphs = read(fields.maxParagraphs);
+  const minWords = read(fields.minWords);
+  const maxWords = read(fields.maxWords);
+  if (minParagraphs === null || maxParagraphs === null || minWords === null || maxWords === null) {
+    return null;
+  }
+  if (minParagraphs > maxParagraphs || minWords > maxWords) return null;
+  return { minParagraphs, maxParagraphs, minWords, maxWords };
+}
+
+/**
+ * The preferred reply length as four numbers, writing back into the stored
+ * Total Output Length prompt.
+ *
+ * The prompt text stays the single source of truth: these fields parse the range it
+ * currently states and rewrite its numbers (separators and wording preserved). Editing
+ * the prompt in the list above re-parses here, and editing here rewrites there — one
+ * stored string, two lenses.
+ */
+function OutputLengthFields({
+  prompts,
+  order,
+  onPromptsChange,
+}: {
+  prompts: PresetPrompt[];
+  order: PresetPromptOrderEntry[];
+  onPromptsChange: (next: PresetPrompt[]) => void;
+}) {
+  const prompt = findOutputLengthPrompt(prompts);
+  const content = prompt?.content ?? '';
+  const parsed = prompt ? parseOutputLength(content) : null;
+  const [fields, setFields] = useState(() => lengthFieldStrings(parsed));
+  const lastWritten = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (content !== lastWritten.current) {
+      setFields(lengthFieldStrings(parseOutputLength(content)));
+    }
+  }, [content]);
+
+  if (!prompt) return null;
+  const enabled =
+    order.find((row) => row.identifier === prompt.identifier)?.enabled ?? true;
+
+  function setField(key: keyof OutputLengthRange, value: string) {
+    const next = { ...fields, [key]: value };
+    setFields(next);
+    const range = lengthRangeFromFields(next);
+    if (!range) return;
+    const rewritten = rewriteOutputLength(content, range);
+    if (rewritten && rewritten !== content) {
+      lastWritten.current = rewritten;
+      onPromptsChange(
+        prompts.map((candidate) =>
+          candidate.identifier === prompt!.identifier
+            ? { ...candidate, content: rewritten }
+            : candidate,
+        ),
+      );
+    }
+  }
+
+  const inputs: Array<{ key: keyof OutputLengthRange; label: string }> = [
+    { key: 'minParagraphs', label: 'Min paragraphs' },
+    { key: 'maxParagraphs', label: 'Max paragraphs' },
+    { key: 'minWords', label: 'Min words' },
+    { key: 'maxWords', label: 'Max words' },
+  ];
+
+  return (
+    <div className="space-y-2">
+      <span className="eyebrow">Preferred response length</span>
+      <p className="form-hint" style={{ marginTop: 0 }}>
+        {parsed === null
+          ? 'No paragraph/word range found in the Total Output Length prompt — edit its numbers in the prompt text above.'
+          : enabled
+            ? 'Writes the paragraph and word range into the Total Output Length prompt above. Edit the prompt text manually any time; these fields follow it.'
+            : 'The Total Output Length prompt is currently off, so no length rule is sent. These numbers apply if you turn it back on.'}
+      </p>
+      <div className="flex flex-wrap gap-3">
+        {inputs.map((input) => (
+          <label key={input.key} className="space-y-1">
+            <span className="form-label">
+              <span>{input.label}</span>
+            </span>
+            <input
+              className="field"
+              type="number"
+              min={1}
+              inputMode="numeric"
+              style={{ width: 110 }}
+              value={fields[input.key]}
+              disabled={parsed === null}
+              aria-label={input.label}
+              onChange={(event) => setField(input.key, event.target.value)}
+            />
+          </label>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -323,6 +450,12 @@ export function PresetEditor({
               prompts={config.prompts}
               order={config.promptOrder ?? []}
               onChange={(promptOrder) => setConfig({ ...config, promptOrder })}
+              onPromptsChange={(prompts) => setConfig({ ...config, prompts })}
+            />
+            <OutputLengthFields
+              prompts={config.prompts}
+              order={config.promptOrder ?? []}
+              onPromptsChange={(prompts) => setConfig({ ...config, prompts })}
             />
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="btn quiet min-h-10" onClick={applyGlmProfile}>

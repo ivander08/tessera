@@ -241,6 +241,66 @@ export function defaultImportedConfig(imported: ImportedPreset): PresetConfig {
 }
 
 /**
+ * The "Total Output Length" toggle, by the identifier every FF family ships it under
+ * (5.4, 5.6, 5.8, 6.0 and 6 Micro+ all reuse it). The name is the fallback for a file
+ * whose author re-exported the stack fresh.
+ */
+export const OUTPUT_LENGTH_PROMPT_ID = '019f62e8-892f-7012-98b4-8de29f11aa1d';
+
+/** The reply-length target FF's Total Output Length prompt states. */
+export interface OutputLengthRange {
+  minParagraphs: number;
+  maxParagraphs: number;
+  minWords: number;
+  maxWords: number;
+}
+
+/**
+ * The two number-range shapes FF prints, in one pattern: 5.x writes
+ * "4 to 8 paragraphs, 400 to 600 words", 6.x writes "approx 4-8 paragraphs 400-600 words".
+ */
+const OUTPUT_LENGTH_RE =
+  /(\d+)(\s*(?:to|-)\s*)(\d+)(\s+paragraphs[,\s]+)(\d+)(\s*(?:to|-)\s*)(\d+)(\s+words)/i;
+
+export function findOutputLengthPrompt(
+  prompts: PresetPrompt[],
+): PresetPrompt | undefined {
+  return (
+    prompts.find((prompt) => prompt.identifier === OUTPUT_LENGTH_PROMPT_ID) ??
+    prompts.find((prompt) => prompt.name.includes('Total Output Length'))
+  );
+}
+
+/** The range a Total Output Length prompt currently states, or null when it states none. */
+export function parseOutputLength(content: string): OutputLengthRange | null {
+  const match = OUTPUT_LENGTH_RE.exec(content);
+  if (!match) return null;
+  return {
+    minParagraphs: Number(match[1]),
+    maxParagraphs: Number(match[3]),
+    minWords: Number(match[5]),
+    maxWords: Number(match[7]),
+  };
+}
+
+/**
+ * The same prompt text with the four numbers replaced — separators, wording and every
+ * other character preserved. This is the write-back the preset editor's length fields
+ * perform on the STORED prompt: the fields are a lens on the text, not a second source
+ * of truth beside it. Returns null when the text states no range to rewrite.
+ */
+export function rewriteOutputLength(
+  content: string,
+  range: OutputLengthRange,
+): string | null {
+  if (!OUTPUT_LENGTH_RE.test(content)) return null;
+  return content.replace(
+    OUTPUT_LENGTH_RE,
+    `${range.minParagraphs}$2${range.maxParagraphs}$4${range.minWords}$6${range.maxWords}$8`,
+  );
+}
+
+/**
  * Applies the GLM-5.3 Flash profile to an imported preset.
  *
  * Changes only configuration and `enabled` flags:
@@ -294,6 +354,11 @@ export function applyGlmFlashProfile(config: PresetConfig): {
       ...config,
       provider: GLM_FLASH_PROVIDER,
       model: GLM_FLASH_MODEL,
+      // Explicit, not blank-with-fallback: the side-channel pair is part of the profile's
+      // intent, and a later narrator-model edit in the preset editor must not silently
+      // move state/memory work onto whatever replaced it.
+      cheapProvider: GLM_FLASH_PROVIDER,
+      cheapModel: GLM_FLASH_MODEL,
       reasoning: true,
       reasoningEffort: 'high',
       maxTokens: GLM_FLASH_MAX_TOKENS,

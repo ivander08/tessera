@@ -55,6 +55,8 @@ async function createChat(env: Env, req: Request, ctx: ExecutionContext): Promis
   const body = await readJson<{
     characterId?: string;
     personaId?: string;
+    /** The preset picked in the wizard, attached at birth instead of via a second PATCH. */
+    presetId?: string;
     title?: string;
     /** Which opening to start from: 0 is `first_mes`, then the alternates in order. */
     greetingIndex?: number;
@@ -74,6 +76,14 @@ async function createChat(env: Env, req: Request, ctx: ExecutionContext): Promis
   const character = await getCharacter(env, body.characterId);
   if (!character) return notFound('character not found');
 
+  const presetId = body.presetId?.trim() || null;
+  if (presetId) {
+    const preset = await env.DB.prepare('SELECT id FROM presets WHERE id = ?')
+      .bind(presetId)
+      .first<{ id: string }>();
+    if (!preset) return badRequest('preset not found');
+  }
+
   const now = Date.now();
   const id = crypto.randomUUID();
   const card = JSON.parse(character.card_json) as {
@@ -84,17 +94,18 @@ async function createChat(env: Env, req: Request, ctx: ExecutionContext): Promis
     description?: string;
   };
 
-  await env.DB.prepare(
-    `INSERT INTO chats (id, character_id, persona_id, title, preset_id, window_start_seq, session_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, NULL, 0, ?, ?, ?)`,
-  )
-    .bind(
-      id,
-      body.characterId,
-      body.personaId ?? null,
+    await env.DB.prepare(
+      `INSERT INTO chats (id, character_id, persona_id, title, preset_id, window_start_seq, session_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        body.characterId,
+        body.personaId ?? null,
       // The chat's own title is the card's title, not the shown name — the library lists
       // chats by the card, while the transcript calls the character by their nickname.
       body.title ?? character.name,
+      presetId,
       // Minted once and reused for the chat's life. Without it OpenRouter only
       // pins a provider AFTER it has already seen a cache hit — the turn that missed.
       crypto.randomUUID(),

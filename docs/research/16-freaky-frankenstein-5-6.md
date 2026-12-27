@@ -1029,3 +1029,84 @@ Three independent levers, and with a prompt-list preset only one is sent:
 
 `maxTokens` (16384) is a hard cap, not a target: reasoning tokens count
 against it, so a high reasoning effort can truncate a long reply + states.
+
+---
+
+## 14. Implementation addendum (2026-12-27, user-decided)
+
+Decided over three rounds with the user; implemented the same day. Supersedes two
+earlier statements: §13.6's "cheap model resolves the default preset" (that was the bug)
+and §13.7's "Tessera never rewrites FF text" (the editor now edits prompt text at the
+reader's direction — see Length below).
+
+### Cheap model per chat
+
+`updateState` and the opening seed previously called `complete()` with no settings, so
+they resolved the **default** preset's cheap pair — measured live: an FF chat's world
+state was maintained by `muse-ember-1.1` from the default "New preset", while memory
+already used the chat preset via `settingsForChat`. Now every side-channel resolves the
+chat's own preset (`settingsForChat`): state update, opening seed, memory scheduling
+gate, the per-job gate in the runner (a model-less chat's job fails explicitly instead
+of stalling the queue), and the summarize retry. The GLM profile sets
+`cheapProvider`/`cheapModel` explicitly to the narrator pair
+(`opencode-go`/`glm-5.3-flash`); existing remote FF presets keep blank cheap fields and
+resolve to the same pair through the effective-settings fallback.
+
+### Derived world state
+
+New `stateMode: 'derived'`. After each reply, `parseFfHeader` (`worker/src/state/header.ts`)
+reads the bracketed header every FF family prescribes (5.x and 6.x formats are
+identical) and composes the time into Tessera's shape ("Wednesday, February 19, 2025,
+19:01"), which `parseStateTime` accepts — so the backwards-clock guard applies, and
+memory dating is unchanged. The patch flows through the same `applyPatch` write path
+as the extractor (validate → guard → state row + `state_json` snapshot) with **time
+only**; location/weather stay FF's. No header → the turn is skipped (memory scans for
+outermost existing readings). Fantasy-era dates store raw. Injection is suppressed for
+derived/off (`buildStateBlock` returns before loading), the scene bar and per-turn
+scene line hide in those modes (tied to `stateMode`, not prompt-list activity), the
+state viewer's rendered block is blank, and manual edits are refused in derived mode.
+Cache impact is nil: state/memory segments live after `tailStart`, and derived mode
+changes no prompt bytes. The opening seed skips derived chats (the first narrator
+header supersedes it).
+
+### Creation wizard
+
+New first step "Preset & persona" in `SceneSetup.tsx`: default preset pre-selected
+(new `is_default` column on `GET /api/presets`; `prompt_count > 0` identifies
+prompt-list presets client-side), persona optional. Picking a prompt-list preset shows
+the warning (craft disabled, derived state, memory unchanged) and pre-sets
+`stateMode: 'derived'` + no opening seed, overridable later; the Date/Time step hides
+while derived is active. Skip keeps its historic semantics (plain defaults, picks
+discarded). `POST /api/chats` accepts `presetId` atomically (400 on unknown id),
+stored before greeting/seed — chosen at birth, the head is priced once.
+
+### Length
+
+Prompt text is now editable in `PromptListEditor` (the preview `<pre>` becomes a
+textarea when the caller passes `onPromptsChange`; FF's own prompts invite tweaking).
+The preset editor's "Preferred response length" fields parse the range from the stored
+Total Output Length prompt (identifier `019f62e8-…7012`, stable across 5.4–6 Micro+;
+FF5 "4 to 8 … 400 to 600" and FF6 "4-8 … 400-600" shapes) and write edits back into
+that same text, preserving separators and wording. One stored string, two lenses:
+manual edits re-parse into the fields. No `PresetConfig` schema change was needed.
+
+### Display gaps
+
+Bonds/Quests/Physics spacing unevenness traced to authoring accidents, fixed in the
+renderer: FF templates that end a line with `<br>` (Quests Main, Physics Env) gain a
+second `<br>` from the Stack Bullets script before the next bullet. `RichHtml` now
+collapses `<br>` runs to one break inside `<details>` only. Relationship/Lust cards
+carry inline `padding:15px; margin-bottom:12px` (flex `gap:12px`) against tight text
+sections; those exact values on divs are clamped (10px/6px/8px) at render time.
+Section padding stays as authored.
+
+### Verification
+
+`bun test` 1125 pass (19 new: header parser, derived patch path, per-chat cheap,
+atomic preset creation, length parse/rewrite, prompt editing, gap normalization);
+`tsc -b` + `tsc -p tsconfig.test.json` clean; vite build clean. Browser-verified on a
+seeded FF 5.8 chat: single-spaced Quests/Physics, clamped bond cards (computed
+margin 6px/padding 10px), no scene bar or scene line in derived mode, wizard
+preselection + warning + hidden Date/Time step, wizard-created chat landing on the
+chosen preset with `stateMode: derived`, and a length-field edit (Max words
+600 → 800) persisting into the stored prompt verbatim otherwise.
