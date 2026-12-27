@@ -119,6 +119,27 @@ describe('RichHtml rendering', () => {
     expect(html).not.toContain('<a ');
     expect(html).toContain('link');
   });
+
+  test('drops a leading <br> and indentation in a details/list block, which was the gap under FF headers', () => {
+    const html = renderRich(
+      '<details><summary>S</summary>\n  \n  <ul style="margin:0;"><br>- one<br>- two\n  </ul></details>',
+    );
+    expect(html).toContain('<details><summary>S</summary><ul style="margin:0">- one<br/>- two');
+    expect(html).not.toContain('<br/>- one');
+    expect(html).not.toContain('</summary>\n');
+  });
+
+  test('drops a trailing <br> at the end of a block', () => {
+    const html = renderRich('<details><summary>S</summary>line<br></details>');
+    expect(html).toBe('<div><details><summary>S</summary>line</details></div>');
+  });
+
+  test('keeps whitespace between inline elements and inner line breaks', () => {
+    const html = renderRich('<div><b>A</b> <b>B</b><br><b>C</b></div>');
+    expect(html).toBe(
+      '<div><div><strong>A</strong> <strong>B</strong><br/><strong>C</strong></div></div>',
+    );
+  });
 });
 
 describe('splitHtmlRegions', () => {

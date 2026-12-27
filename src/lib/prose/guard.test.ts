@@ -394,6 +394,20 @@ describe('openerShape', () => {
     expect(lines[0]).toContain('3 of the last 4 replies opened with "The …"');
     expect(openerShapeLines(previous.slice(0, 2))).toEqual([]);
   });
+
+  test('an FF header is not the opening shape; the first sentence after it is', () => {
+    const header = '[ 🕰️ Time 7:01 PM | 🗓️ Day #1 - Wednesday, February 19, 2025 AD ]';
+    const previous = [
+      `${header}\nThe cushion stays put.`,
+      `${header}\nThe tap squeaks off.`,
+      `${header}\nThe chopsticks point down.`,
+      `${header}\nShe sets the mug down.`,
+    ];
+    const lines = openerShapeLines(previous);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('3 of the last 4 replies opened with "The …"');
+    expect(openerShape(previous[0])).toBe('the-noun');
+  });
 });
 
 describe('preservesDialogue', () => {
@@ -463,6 +477,14 @@ describe('recentPhrases', () => {
         'He waits by the door. The kettle ticks.',
       ]),
     ).toEqual(['She sets the mug down.', '"Fine."', 'He waits by the door.']);
+  });
+
+  test('skips the FF Time and Place header and the machine block', () => {
+    const header = '[ 🕰️ Time 7:01 PM | 🗓️ Day #1 - Wednesday, February 19, 2025 AD ]';
+    const block = '<!-- GFX_START --><internal_states>- <b>BOND</b></internal_states><!-- GFX_END -->';
+    expect(
+      recentPhrases([`${header}\nShe sets the mug down. Then she leaves.\n\n${block}`]),
+    ).toEqual(['She sets the mug down.']);
   });
 });
 

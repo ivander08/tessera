@@ -1,5 +1,34 @@
 # Freaky Frankenstein 5.x–6.0, TeleWire, Character Cards and GLM-5.3 Flash — Research & Implementation Plan
 
+::::important Update 2026-12-27 — FF 5.8, FF 6 Micro+, FF Regex Suite 3.9
+The downloads now also include `Freaky Frankenstein 5.8 COMPLETE.json`,
+`Freaky Frankenstein 6 Micro+.json`, and `FF Regex Suite 3.9.json` (Reddit
+`1yli4gx`). All three import unchanged. What changed:
+
+- **FF 5.8 COMPLETE (64 prompts, 37 on, 36 regex).** Still introduces itself as
+  "Freaky Frankenstein 5.6 Internal States Argon Edition" in its main prompt, and
+  the 3.9 suite differs from the embedded copy only by `id`. Adds **RPG Mode**
+  (`<rpg_choices>` with DC tiers, rendered by the new `FF5 RPG UI` scripts) and
+  a **Lust (Realistic Intimacy)** Internal State (crimson LUST TRACKER + gauge).
+  Tightens Relationships/DnD thresholds. Removes Debug Engine, Auto Image Gen,
+  Dead dove and Gemini Safety Policy. Default mode is now **Realism** (Freaky
+  off); the GLM profile forces Freaky on and Post-History on, as designed.
+- **FF 6 Micro+ (45 prompts, 24 on, 36 regex).** Still has **no** Internal States,
+  DND, World Sim, Bonds, Quests, Chekhov, Inventory or Physics blocks — only
+  `<details>` output is the single "Internal Thoughts and Position" block, plus
+  `<hdr>` Time and Place and Micro CoT FAST reasoning. Newer/shorter than 6.0
+  Micro FrankenWIRE (e.g. Main 1273→1632 chars, Freaky 1420→1309).
+- **FF Regex Suite 3.9 (36 scripts).** Adds to the 5.6 26-script suite:
+  Context Saver (RPG Choices), the four RPG UI tiers + HUD Container, Menu
+  Crimson (Lust), Lust Meter Gauge, Dialogue Closing Tag Cleanup, Gemini Search
+  URL repair, and Gem Filter Bypass. The whole suite is a superset of 3.0.
+
+The remote chat `3c576338…` runs the older 5.6 preset. It is compatible with
+5.8, but `TextCraft`'s message-length calibration will still see the header,
+GFX block and `[[[Internal Thought]]]`-style wrappers as prose until they are
+stripped (see §13).
+:::
+
 **Date:** 2026-12-27
 **Status:** implemented — prompt-list presets, macro engine, prompt/display regex, RichHtml display renderer, import API/UI and the GLM-5.3 Flash profile are in the working tree; verified with `bun test` and a live GLM-5.3 Flash run against the local server.
 **Companion doc:** `docs/research/08-presets.md` (covers FF up to 5.4 at the time of writing)
@@ -839,3 +868,164 @@ Rejected alternatives:
 - GGtoken GLM SillyTavern guide: https://ggtoken.net/en/glm-5-sillytavern.html
 - SillyTavern semantics (source): `public/scripts/PromptManager.js` (`INJECTION_POSITION = { RELATIVE: 0, ABSOLUTE: 1 }`), `public/scripts/openai.js` (`populationInjectionPrompts`, `dummyId: 100001`), `public/scripts/macros/definitions/core-macros.js` (`{{roll::1d20}}` example, `{{trim}}`), `public/scripts/macros/definitions/variable-macros.js` (`setvar/getvar/addvar/incvar/decvar`), `public/scripts/macros.js` (`{{trim}}`, `{{//}}`), `public/scripts/extensions/regex/engine.js` (`runRegexScript`, `trimStrings`), `public/scripts/PromptManager.js` (`getPromptCollection`, `prompt_order` authority)
 - Local preset files listed in §0.
+- FF 5.8 / 6 Micro+ announcement: https://www.reddit.com/r/SillyTavernAI/comments/1yli4gx/2_presets_freaky_frankenstein_58_complete_final/ (reddit.com unreachable from this host at fetch time; verified against the local preset files)
+
+---
+
+## 13. FF 5.8 / 6 Micro+ / Regex 3.9 inventory (verbatim prompts)
+
+### 13.1 FF 5.8 COMPLETE vs 5.6
+
+Counts: 64 prompts (62 in order, 37 enabled), 36 regex scripts.
+Main prompt still says "Freaky Frankenstein 5.6: Internal States Argon Edition".
+
+Changed content (same identifiers where kept): Main Prompt, Time and Place
+(unchanged), Relationships RPG (2853→2590 chars: bond tiers expanded, sparks
+check threshold 5→3, grudge threshold 5→3, removed "Never write stats" prose
+rule, added "(+1 spark)" inline marking, DnD modifiers changed from DC deltas
+to explicit +/- mods), DnD Simulator (DC bands tightened to Mod 6-10 / Hard
+11-15 / Impossible 16-20), Internal Thoughts (now "emotions or desires, not
+recollection"), GM Notebook (max 10, never prune [R]), Total Output Length
+(566 chars: "4 to 8 paragraphs, 400 to 600 words (excluding headers, rpg, and
+internal states blocks)"), Freaky Mode (2711→2351), Realism Mode (1748→1538),
+BOLT CoT (5300→5878, Tasks 0-10 with `{{getvar::*CoT*}}` sequence), MAX CoT
+(9194→9837), Micro CoT (4961→5417), Colored Dialogue 2.0 (987→994), NPC Voice +
+Dialogue 2.0 (3587→2941), Spectacle Combat Physics (678→609), Pop in Graphics
+(1430→1425), Inventory, Feats, Titles (1318→1509), Chekhov's Gun (2995→2708),
+Internal States master (2461→2486, template now includes
+`{{getvar::lustTemplate}}` between bonds and quests).
+
+New prompts:
+- `🎲RPG Mode⚔️` (1225 chars, identifier `53adf094-...`): generates 3-6 action
+  options in `<rpg_choices>` with action-type prefixes and DCs, before
+  `<internal_states>`. Display: HUD Container + Easy/Moderate/Hard/Impossible
+  cards (green/gold/orange/pink). Prompt-side: Context Saver (RPG Choices)
+  strips completed `<rpg_choices>` from older turns at depth ≥2.
+- `🥶🍆 Lust (Realistic Intimacy) ❤️` (1878 chars, identifier
+  `d95155e1-...`): 0-100% per-NPC lust engine with gates (Chaste/Curious/
+  Heating up/Turned on/In Heat), template variable `lustTemplate`, CoT
+  `lustCoT`. Rendered by Menu Crimson + Lust Meter Gauge.
+- `⚡️Opus BOLT Chain of Thought 🧠 copy` (4787 chars, off by default).
+
+Removed: Auto Image Gen SDXL Anime Style, Dead dove, Debug Engine, Gemini
+Safety Policy. Default toggles in 5.8: Realism Mode ON, Freaky OFF,
+Post-History OFF, Icebreaker ON, BOLT ON, MAX/Micro/Opus off. The GLM profile
+flips Freaky and Post-History on and Realism off (by identifier, which are
+unchanged). One gap: 5.8's Gemini block identifiers differ from the 5.6 list
+in `GEMINI_ONLY_IDS`; they ship off, so import is safe, but the profile would
+not force them off if a user enabled them.
+
+### 13.2 FF 6 Micro+ vs 6.0 Micro FrankenWIRE
+
+Counts: 45 prompts (43 in order, 24 enabled), 36 regex scripts.
+Has **no** Internal States family at all: no `internal_states`, no DND, World
+Sim, Bonds, Quests, Chekhov, Inventory, Physics. The only `<details>` output is
+`🧠 Internal Thoughts and Position 💭` (448 chars): "<details><summary>🧠 Internal
+Thoughts</summary><br>- <b>[NPC Name]</b> | Thoughts: […]<br>".
+Other changed prompts are shorter rewrites (Main 1273→1632, Freaky 1420→1309,
+Realism 1050→820, Post-History 435→328, Internal Thoughts and Position
+586→448, MICRO FAST 2311→2349). Removed: Freaky/Realism Gemini NSFW (now
+absent), Colored Dialogue VN (only the " copy" remains, 312 chars). CoT Slow
+(`6d3d4517-...`) off, FAST (`c72cc389-...`) on — exactly what the GLM profile
+expects.
+
+### 13.3 FF Regex Suite 3.9
+
+The suite is a top-level array (36 scripts). The copies embedded in 5.8 and
+6 Micro+ differ from the standalone file **only in the `id` field**.
+
+- Prompt-side (stripped before sending, older turns): Context Saver
+  (Universal, minDepth 2), Context Saver (RPG Choices, minDepth 2),
+  Delete - Untagged Thoughts, Hapuppy Delete Thoughts, GFX Stripper,
+  Image Prompt Stripper, Gem Filter Bypass.
+- Display (markdownOnly): Menu Master/Purple/Teal/Crimson/Orange, Highlights,
+  GM Notebook Highlights, Stack Bullets, Collapse Detail Spacing, Repair
+  Summary Auto-Close, Repair GFX Unfence / Trailing Unfence, Repair Gemini
+  Search URL, Dialogue Closing Tag Cleanup, the five dialogue-colour scripts,
+  Lust Meter Gauge, Relationship Bars (Positive/Negative), RPG UI HUD + 4
+  tiers, Hapuppy Hide Thoughts. `FF5 Catch - Untagged Thoughts` is disabled
+  in 3.9.
+
+### 13.4 Import compatibility (verified)
+
+`importFreakyPreset` imports 5.8 (family `ff5`, 64 prompts, 36 regex) and
+6 Micro+ (family `ff6`, 45 prompts, 36 regex) without warnings.
+`applyGlmFlashProfile` enables 38 entries on 5.8 (adds Freaky + Post-History)
+and 25 on 6 Micro+ (already Freaky on). New prompt identifiers (RPG Mode,
+Lust, Opus BOLT copy) are preserved verbatim and toggled by order; the profile
+does not force them on/off — RPG Mode ships on in 5.8, Lust ships on — so a
+GLM import keeps them. 5.8's Post-History identifier is still `jailbreak`,
+Icebreaker `019f62e8-892f-701d-8f83-6d62af427132`, BOLT
+`634ecfec-1862-4ce0-821e-e31057acadfa`, MAX `019f62e8-892f-7032-...`, Micro
+`b5db9430-...`; 6 Micro+ FAST/Slow IDs unchanged.
+
+### 13.5 Remote chat check (3c576338…, 2026-12-27)
+
+Preset `03478772-...` ("Freaky Frankenstein 5.6 Internal States Argon
+Edition (1)", 123,917-char config): `opencode-go` / `glm-5.3-flash`,
+temperature 0.9 / top_p 0.95, reasoning high, maxTokens 16384, context
+131072, 65 prompts, 26 regex. Scene setup has defaults
+(`responseLength: 5` paragraphs, density standard, rhythm dynamic);
+`stateMode: automatic`, `memoryMode: auto`, `proseGuard: button`.
+World state: `Wednesday, February 19, 2025, 19:01` /
+`UNTAR Sports Hall, main court near scorer's table, Jakarta` /
+`warm and humid indoors, 82°F`. Facts/summaries: 0 (only 5 messages —
+memory needs 20 for the first summary).
+
+Turn-by-turn: seq 23442 greeting (snapshot `19:00`, UNTAR sports hall),
+user "Hi." → 23444 (snapshot 19:01, prose clean, 9,332 prompt tokens,
+297 completion), user "Hi." → 23446 (snapshot 19:01 with weather, prose
+`issues`: repetition "toward the bench and", 12,628 prompt tokens, 2,882
+completion). The 23446 reply is the first with the full header + GFX block.
+
+### 13.6 World state vs FF, memory vs FF
+
+Two independent systems with different owners:
+
+- **Tessera world state** (`state` table): `time`, `location`, `weather`,
+  optional `bonds`/`threads` (gated by craft toggles, both off by default).
+  A separate cheap-model call after each turn (`maybeUpdateState`)
+  extracts a JSON patch from the exchange and validates it; the narrator
+  never sees the schema. Renders into the prompt tail as `World state:`
+  lines (`src/lib/prompt/stateBlock.ts`). With a prompt-list preset the
+  craft block is suppressed but the state block still renders.
+- **Tessera memory** (`facts`/`summaries` + FTS recall): scheduled every
+  20 messages (`SUMMARY_EVERY`), summarised/extracted by the cheap model
+  from dated transcript lines. Renders into the tail as `Story so far` /
+  `Established facts` / `What happened` / `Relevant earlier moments` /
+  `Recent openings to avoid`. With 5 messages there is nothing yet. FF's
+  own memory is in-band: the model carries `<internal_states>` forward in
+  the request history (stripped from old turns by Context Saver) and
+  re-emits it updated each turn. The GM's Notebook is FF's scratchpad, not
+  Tessera's memory.
+- The cheap model that maintains state/memory is **not** the narrator
+  preset's model: `loadCheapModel` resolves the *default* preset's
+  `cheapProvider`/`cheapModel` (remote: `opencode-go` / `muse-ember-1.1`
+  per the default preset JSON; the legacy `settings` row says
+  `kenari`/`glm-5-3-flash` but the preset wins). Missing cheap model →
+  no state update and no memory jobs, silently.
+- The prose guard's opener helpers now skip the FF header line and the
+  machine block (see `src/lib/prose/guard.ts` `proseForOpener` /
+  `stripFfHeader`): on the remote turns the avoid-lines list now opens with
+  `'"Hi."'` (the first quoted line) instead of the header, so the narrator
+  is told to avoid real openings.
+
+### 13.7 Length control (preferred response length)
+
+Three independent levers, and with a prompt-list preset only one is sent:
+
+1. **FF Total Output Length** (in the head, always sent when on):
+   "4 to 8 paragraphs, 400 to 600 words (excluding headers and internal
+   states blocks)". Edit the numbers in the preset to change the target —
+   Tessera never rewrites FF text, you edit the preset.
+2. **Preset responseLength rule** (`PresetConfig.responseLength`):
+   `responseLengthRule()` renders to the tail `instruction` slot. The
+   remote preset has `responseLength: 'auto'` → empty → nothing sent.
+   Set it in the Preset editor (Brief/Short/Really short/Medium/Long/Custom)
+   and it is sent *in addition to* FF's rule.
+3. **Craft responseLength slider** (per-chat, "How it's written"):
+   suppressed with a prompt-list preset (by design — see CraftPanel notice).
+   The stored value (`5`) does nothing while FF is active.
+
+`maxTokens` (16384) is a hard cap, not a target: reasoning tokens count
+against it, so a high reasoning effort can truncate a long reply + states.

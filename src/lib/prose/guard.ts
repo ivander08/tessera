@@ -53,6 +53,27 @@ export function stripMachineBlocks(content: string): string {
     .replace(/<internal_states\b[^>]*>[\s\S]*?(?:<\/internal_states\s*>|$)/gi, '');
 }
 
+/**
+ * The prose side of a reply, for opener analysis.
+ *
+ * `stripMachineBlocks` removes the FF block, which is enough for fragment and ceiling
+ * checks. Opener helpers also need the FF header line gone: `[ 🕰️ Time … ]` is a fixed
+ * scene header the model emits first on every turn, and counting it as the opening shape
+ * both hides the real opener and teaches the narrator to avoid a mandatory header.
+ */
+function proseForOpener(content: string): string {
+  return stripMachineBlocks(content).trimStart();
+}
+
+function stripFfHeader(text: string): string {
+  if (!text.startsWith('[')) return text;
+  const end = text.indexOf(']');
+  if (end === -1) return text;
+  const header = text.slice(0, end + 1);
+  if (!/🕰️|🗓️|📍|Day\s*#/.test(header)) return text;
+  return text.slice(end + 1).trimStart();
+}
+
 export interface GuardOptions {
   /** The reader's own additions, on top of `BANNED_BEATS`. */
   bans?: string[];
@@ -226,7 +247,7 @@ const ELLIPSIS_HISTORY_MIN = 2;
 export type OpenerShape = 'the-noun' | 'ellipsis-dialogue' | 'dialogue' | 'other';
 
 export function openerShape(text: string): OpenerShape {
-  const trimmed = text.trimStart();
+  const trimmed = stripFfHeader(proseForOpener(text));
   if (trimmed.length === 0) return 'other';
   const first = trimmed[0];
   if (first === '"' || first === '\u201c') {
@@ -248,19 +269,19 @@ export function openerShapeLines(
   previous: string[],
   limit: number = OPENER_HISTORY_LIMIT,
 ): string[] {
-  const shapes = previous.slice(0, limit).map(openerShape);
-  if (shapes.length < 4) return [];
+  const all = previous.slice(0, limit).map(openerShape);
+  if (all.length < 4) return [];
   const lines: string[] = [];
-  const theCount = shapes.filter((shape) => shape === 'the-noun').length;
+  const theCount = all.filter((shape) => shape === 'the-noun').length;
   if (theCount >= THE_NOUN_HISTORY_MIN) {
     lines.push(
-      `${theCount} of the last ${shapes.length} replies opened with "The …" — open this reply in a different shape: the character acting, dialogue, a sensation, or a consequence mid-sentence.`,
+      `${theCount} of the last ${all.length} replies opened with "The …" — open this reply in a different shape: the character acting, dialogue, a sensation, or a consequence mid-sentence.`,
     );
   }
-  const ellipsisCount = shapes.filter((shape) => shape === 'ellipsis-dialogue').length;
+  const ellipsisCount = all.filter((shape) => shape === 'ellipsis-dialogue').length;
   if (ellipsisCount >= ELLIPSIS_HISTORY_MIN) {
     lines.push(
-      `${ellipsisCount} of the last ${shapes.length} replies opened speech with an ellipsis — start spoken lines with a word, not "…".`,
+      `${ellipsisCount} of the last ${all.length} replies opened speech with an ellipsis — start spoken lines with a word, not "…".`,
     );
   }
   return lines;
@@ -268,7 +289,7 @@ export function openerShapeLines(
 
 /** The opening of one reply, dialogue included, first quoted line and all. */
 function openerText(text: string): string {
-  const trimmed = text.trimStart();
+  const trimmed = stripFfHeader(proseForOpener(text));
   if (trimmed[0] === '"' || trimmed[0] === '\u201c') {
     const close = trimmed.indexOf('"', 1);
     const smartClose = trimmed.indexOf('\u201d', 1);
@@ -276,7 +297,7 @@ function openerText(text: string): string {
     const line = end ? trimmed.slice(0, end + 1) : trimmed.split('\n')[0];
     return line.replace(/\s+/g, ' ').trim();
   }
-  return firstSentence(text).replace(/\s+/g, ' ').trim();
+  return firstSentence(trimmed).replace(/\s+/g, ' ').trim();
 }
 
 /**

@@ -524,6 +524,59 @@ export function hasRichHtmlElement(nodes: RichHtmlNode[]): boolean {
   return nodes.some((node) => node.type === 'element');
 }
 
+/**
+ * Elements whose children are laid out as blocks. Layout whitespace and edge `<br>`s
+ * inside these are markup noise, not content.
+ */
+const BLOCK_TAGS: Record<string, true> = {
+  details: true,
+  div: true,
+  p: true,
+  ul: true,
+  ol: true,
+  li: true,
+  blockquote: true,
+};
+
+function isBlankText(node: RichHtmlNode): boolean {
+  return node.type === 'text' && node.text.trim().length === 0;
+}
+
+function isLineBreak(node: RichHtmlNode): boolean {
+  return node.type === 'element' && node.tag === 'br';
+}
+
+/**
+ * Drops layout noise from a block container's children.
+ *
+ * Freaky Frankenstein's `FF5 UI - Stack Bullets` script rewrites list lines into
+ * `<ul><br>- item<br>- item</ul>`, and its templates indent nested `<details>` with blank
+ * whitespace. A leading `<br>` renders an empty line directly under the summary — the gap
+ * under every Internal States header — and whitespace-only text between block elements adds
+ * nothing. Inline whitespace between inline elements (e.g. `<b>A</b> <b>B</b>`) is kept
+ * because it is content.
+ */
+function trimBlockChildren(children: RichHtmlNode[]): RichHtmlNode[] {
+  let start = 0;
+  let end = children.length;
+  const noise = (node: RichHtmlNode): boolean => isBlankText(node) || isLineBreak(node);
+  while (start < end && noise(children[start])) start += 1;
+  while (end > start && noise(children[end - 1])) end -= 1;
+
+  const isBlock = (node: RichHtmlNode | undefined): boolean =>
+    node !== undefined && node.type === 'element' && BLOCK_TAGS[node.tag] === true;
+
+  const out: RichHtmlNode[] = [];
+  for (let index = start; index < end; index += 1) {
+    const node = children[index];
+    if (isBlankText(node) && (isBlock(children[index - 1]) || isBlock(children[index + 1]))) {
+      continue;
+    }
+    out.push(node);
+  }
+  return out;
+}
+
 function renderNodes(nodes: RichHtmlNode[], keyPrefix: string): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}-${index}`;
@@ -543,6 +596,8 @@ function renderElement(node: RichHtmlNodeElement, key: string): ReactNode {
   ) {
     children = [{ type: 'element', tag: 'summary', style: {}, open: false, children: [{ type: 'text', text: 'Details' }] }, ...children];
   }
+
+  if (BLOCK_TAGS[node.tag] === true) children = trimBlockChildren(children);
 
   const rendered = renderNodes(children, `${key}-c`);
   const style = node.style;
