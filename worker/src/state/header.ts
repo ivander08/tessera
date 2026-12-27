@@ -54,25 +54,35 @@ export function parseFfHeader(content: string): FfHeader | null {
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
 
-  const timeSegment = segments.find((segment) => segment.includes('🕰️'));
+  // Content-shaped detection, not emoji-shaped: the prompt prescribes 🕰️/🗓️, but models
+  // substitute glyphs freely (⏰, a bare "Day 1" with no `#`). The words and figures are
+  // the contract; the emoji are decoration.
+  const timeSegment = segments.find((segment) => /\bTime\s+\d{1,2}:\d{2}/i.test(segment));
   if (!timeSegment) return null;
   const timeToken = timeSegment.replace(/^.*?\bTime\s*/i, '').trim();
   if (!/^\d{1,2}:\d{2}/.test(timeToken)) return null;
 
-  const dateSegment = segments.find((segment) => segment.includes('🗓️'));
+  const dateSegment = segments.find((segment) => /\bDay\s*#?\s*\d+\s*-/i.test(segment));
   const time = dateSegment ? composeTime(readDatePart(dateSegment), timeToken) : timeToken;
 
-  const locationSegment = segments.find((segment) => segment.includes('📍'));
+  const locationSegment =
+    segments.find((segment) => segment.includes('📍')) ??
+    segments.find(
+      (segment) =>
+        segment !== timeSegment && segment !== dateSegment && !/°[FC]\b/.test(segment),
+    );
   const location = locationSegment
-    ? locationSegment.replace(/.*📍\s*/, '').trim() || null
+    ? locationSegment.replace(/^.*?📍\s*/, '').replace(/^[^\p{L}]+/u, '').trim() || null
     : null;
 
-  const weatherSegment = segments.find(
-    (segment) =>
-      segment !== timeSegment &&
-      segment !== dateSegment &&
-      segment !== locationSegment,
-  );
+  const weatherSegment =
+    segments.find((segment) => /°[FC]\b/.test(segment)) ??
+    segments.find(
+      (segment) =>
+        segment !== timeSegment &&
+        segment !== dateSegment &&
+        segment !== locationSegment,
+    );
   const weather = weatherSegment
     ? weatherSegment.replace(/^[^\p{L}\p{N}]+/u, '').trim() || null
     : null;
@@ -83,8 +93,8 @@ export function parseFfHeader(content: string): FfHeader | null {
 /** "🗓️ Day #1 - Wednesday, February 19, 2025 AD" → "Wednesday, February 19, 2025". */
 function readDatePart(segment: string): string {
   return segment
-    .replace(/.*🗓️\s*/, '')
-    .replace(/^Day\s*#\d+\s*-\s*/i, '')
+    .replace(/^[^\p{L}]+/u, '')
+    .replace(/^Day\s*#?\s*\d+\s*-\s*/i, '')
     .replace(/\s+(AD|BC)\s*$/i, '')
     .trim();
 }

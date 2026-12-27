@@ -566,47 +566,50 @@ function trimBlockChildren(children: RichHtmlNode[]): RichHtmlNode[] {
   const isBlock = (node: RichHtmlNode | undefined): boolean =>
     node !== undefined && node.type === 'element' && BLOCK_TAGS[node.tag] === true;
 
-  const out: RichHtmlNode[] = [];
+  const spaced: RichHtmlNode[] = [];
   for (let index = start; index < end; index += 1) {
     const node = children[index];
     if (isBlankText(node) && (isBlock(children[index - 1]) || isBlock(children[index + 1]))) {
       continue;
     }
-    out.push(node);
+    spaced.push(node);
   }
-  return out;
-}
 
-/**
- * Collapses runs of `<br>`s (separated only by blank text) inside a container to one.
- *
- * FF's templates end some lines with an explicit `<br>` (Quests Main, Physics Env) and
- * the Stack Bullets script then adds a second `<br>` before the next bullet — two breaks
- * render a blank line that neighbouring sections (whose templates carry no trailing
- * `<br>`) do not have. That authoring accident, not intent, made the spacing uneven.
- * Scoped to `<details>` containers: pop-in graphics and letters may legitimately want
- * the paragraph break a double `<br>` gives them.
- */
-function collapseBrRuns(children: RichHtmlNode[]): RichHtmlNode[] {
-  const out: RichHtmlNode[] = [];
-  let index = 0;
-  while (index < children.length) {
-    const node = children[index];
-    out.push(node);
-    index += 1;
+  // Collapse `<br>` runs (breaks separated only by blank text) to a single break. FF's
+  // templates end some lines with an explicit `<br>` and the Stack Bullets script adds
+  // another before the next bullet: inside the `<div>`/`<ul>` wrappers the menu scripts
+  // generate, that pair renders a blank line neighbouring sections do not have.
+  const collapsed: RichHtmlNode[] = [];
+  for (let index = 0; index < spaced.length; index += 1) {
+    const node = spaced[index];
+    collapsed.push(node);
     if (!isLineBreak(node)) continue;
-    // Swallow the rest of the run: further breaks and the blank text between them.
-    while (index < children.length && (isLineBreak(children[index]) || isBlankText(children[index]))) {
-      if (isLineBreak(children[index])) {
+    while (index + 1 < spaced.length) {
+      const next = spaced[index + 1];
+      if (isLineBreak(next)) {
         index += 1;
+      } else if (
+        isBlankText(next) &&
+        spaced[index + 2] !== undefined &&
+        isLineBreak(spaced[index + 2])
+      ) {
+        index += 2;
+      } else {
         break;
       }
-      index += 1;
     }
-    // One blank-text separator may remain if the run ended at content; loop handles it.
-    while (index < children.length && isLineBreak(children[index])) index += 1;
   }
-  return out;
+
+  // A break directly beside a block-level sibling is layout noise, not content: the
+  // `<br>` Stack Bullets (or the template) leaves before a relationship card to its
+  // own line is the empty space above and below every Bonds card.
+  return collapsed.filter(
+    (node, index) =>
+      !(
+        isLineBreak(node) &&
+        (isBlock(collapsed[index - 1]) || isBlock(collapsed[index + 1]))
+      ),
+  );
 }
 
 function renderNodes(nodes: RichHtmlNode[], keyPrefix: string): ReactNode[] {
@@ -633,6 +636,52 @@ function clampCardSpacing(node: RichHtmlNodeElement): CSSProperties {
   return style as CSSProperties;
 }
 
+function nodeTextOf(node: RichHtmlNode): string {
+  return node.type === 'text' ? node.text : node.children.map(nodeTextOf).join('');
+}
+
+/**
+ * FF 5.8's RPG Mode HUD (`FF5 RPG UI - HUD Container`) is a static stack of divs: a
+ * "TACTICAL CHOICES // RPG MODE" header, a divider, one card per choice and a LATEST
+ * pill. Rendered as authored it cannot be collapsed, unlike every Internal States
+ * section beside it. Recognised by its fixed header text — the one string the script
+ * guarantees — and re-emitted as a `<details>` whose summary is that header row, open
+ * by default so the choices stay visible until the reader folds them away. The LATEST
+ * pill is dropped: the disclosure chevron takes its affordance.
+ */
+function isRpgHud(node: RichHtmlNodeElement): boolean {
+  if (node.tag !== 'div') return false;
+  // The script authors the title in mixed case and uppercases it with CSS, so the
+  // rendered caps in a screenshot never appear in the text itself.
+  const text = nodeTextOf(node).toUpperCase();
+  return text.includes('TACTICAL CHOICES') && text.includes('RPG MODE');
+}
+
+function renderRpgHud(
+  node: RichHtmlNodeElement,
+  children: RichHtmlNode[],
+  key: string,
+): ReactNode {
+  const header = children.find(
+    (child): child is RichHtmlNodeElement => child.type === 'element',
+  );
+  if (!header) return null;
+  const bodyChildren = children.filter((child) => {
+    if (child === header) return false;
+    if (child.type !== 'element') return true;
+    const text = nodeTextOf(child).trim();
+    return text !== '' && text !== 'LATEST';
+  });
+  return (
+    <details key={key} style={clampCardSpacing(node)} open>
+      <summary style={header.style}>
+        {renderNodes(trimBlockChildren(header.children), `${key}-sum`)}
+      </summary>
+      {renderNodes(trimBlockChildren(bodyChildren), `${key}-body`)}
+    </details>
+  );
+}
+
 function renderElement(node: RichHtmlNodeElement, key: string): ReactNode {
   let children = node.children;
 
@@ -646,7 +695,7 @@ function renderElement(node: RichHtmlNodeElement, key: string): ReactNode {
   }
 
   if (BLOCK_TAGS[node.tag] === true) children = trimBlockChildren(children);
-  if (node.tag === 'details') children = collapseBrRuns(children);
+  if (isRpgHud(node)) return renderRpgHud(node, children, key);
 
   const rendered = renderNodes(children, `${key}-c`);
   const style = clampCardSpacing(node);

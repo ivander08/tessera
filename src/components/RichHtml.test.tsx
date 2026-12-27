@@ -142,9 +142,46 @@ describe('RichHtml rendering', () => {
     expect(html).not.toContain('<br/><br/>');
   });
 
-  test('leaves double breaks outside details alone', () => {
-    const html = renderRich('<div>one<br><br>two</div>');
-    expect(html).toContain('one<br/><br/>two');
+  test('collapses double breaks inside the div/ul wrappers the menu scripts generate', () => {
+    // The real nesting: Quests is a <div>, Physics a <ul>, each holding
+    // "<br>line<br>\n<br>line" — the breaks are grandchildren of <details>.
+    const quests = renderRich(
+      '<details><summary>Q</summary><div style="padding:8px 12px;"><br>- <b>Main:</b> one<br>\n<br>- <b>Side:</b> two</div></details>',
+    );
+    expect(quests).not.toContain('<br/><br/>');
+    expect(quests).toContain('one<br/>- <strong>Side:</strong> two');
+
+    const physics = renderRich(
+      '<details><summary>P</summary><ul style="margin:0;"><br>- <b>Env:</b> rain<br>\n<br>- <b>Physics:</b> near</ul></details>',
+    );
+    expect(physics).not.toContain('<br/><br/>');
+    expect(physics).toContain('rain<br/>- <strong>Physics:</strong> near');
+  });
+
+  test('drops breaks beside block siblings (the space above and below bond cards)', () => {
+    const html = renderRich(
+      '<ul style="margin:0;"><br><div style="padding:15px;">A</div><br><div style="padding:15px;">B</div><br></ul>',
+    );
+    expect(html).not.toContain('<br');
+    expect(html).toContain('>A<');
+    expect(html).toContain('>B<');
+  });
+
+  test('renders the RPG Mode HUD as a collapsible details, dropping the LATEST pill', () => {
+    const html = renderRich(
+      '<div style="background:#11111b;padding:12px;">' +
+        '<div><span>⚔️ Tactical Choices // RPG Mode</span><span>D&D SIM</span></div>' +
+        '<div style="height:2px;"></div>' +
+        '<div><b>Discuss</b> Ask why.</div>' +
+        '<div><b>Bold</b> Offer to submit it.</div>' +
+        '<div>LATEST</div>' +
+        '</div>',
+    );
+    expect(html).toContain('<details');
+    expect(html).toContain('Tactical Choices // RPG Mode');
+    expect(html).toContain('Discuss');
+    expect(html).toContain('Offer to submit it.');
+    expect(html).not.toContain('LATEST');
   });
 
   test('clamps relationship card spacing to the compact scale', () => {

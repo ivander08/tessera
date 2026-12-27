@@ -35,6 +35,17 @@ describe('parseFfHeader', () => {
     expect(parseStateTime(parsed!.time)).toBeNull();
   });
 
+  test('reads the variants models actually emit: no #, substituted emoji', () => {
+    // Measured on a live FF 5.8 reply: "Day 1 -" with no hash, glyphs swapped.
+    const parsed = parseFfHeader(
+      '[ ⏰ Time 11:49 PM | 📅 Day 1 - Thursday, March 6, 2025 AD | 📍 Universitas Tarumanagara - 3rd Floor Study Room | 🌧️ Rain, 76°F ]',
+    );
+    expect(parsed!.time).toBe('Thursday, March 6, 2025, 23:49');
+    expect(parseStateTime(parsed!.time)).not.toBeNull();
+    expect(parsed!.location).toBe('Universitas Tarumanagara - 3rd Floor Study Room');
+    expect(parsed!.weather).toBe('Rain, 76°F');
+  });
+
   test('prose without a leading header has no derived reading', () => {
     expect(parseFfHeader('She sets the mug down.')).toBeNull();
     expect(parseFfHeader('')).toBeNull();

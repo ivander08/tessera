@@ -31,6 +31,23 @@ describe('Markdown', () => {
     expect(render('"Hello," she said.')).toContain('&quot;Hello,&quot;');
   });
 
+  test('lifts a leading FF scene header into a chip, leaving the prose intact', () => {
+    const html = render(
+      '[ 🕰️ Time 11:49 PM | 🗓️ Day 1 - Thursday, March 6, 2025 AD | 📍 Study Room | 🌧️ Rain, 76°F ]\n\n"Hi." She shrugs.',
+    );
+    expect(html).toContain('ff-scene-header');
+    expect(html).toContain('Time 11:49 PM');
+    expect(html).toContain('She shrugs.');
+    // The header is lifted out, not left as the first prose paragraph.
+    expect(html).not.toContain('<p><span class="md-quote');
+  });
+
+  test('a bracketed aside that is not a scene header stays prose', () => {
+    const html = render('[Day 1] We meet at 3:30 by the gate.');
+    expect(html).not.toContain('ff-scene-header');
+    expect(html).toContain('We meet at 3:30');
+  });
+
   test('collapses a details block and keeps its summary visible', () => {
     const html = render(
       'Prose.\n\n<details>\n<summary>Date: Sunday, May 11, 2025</summary>\nLocation: kost bedroom\n</details>',

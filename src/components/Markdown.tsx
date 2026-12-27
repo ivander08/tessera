@@ -46,22 +46,51 @@ const SILENT = new Set(['space', 'def']);
 const md = new Marked({ breaks: true });
 
 /**
+ * The leading Freaky Frankenstein scene header, when the reply opens with one:
+ * `[ 🕰️ Time 11:49 PM | 🗓️ Day 1 - Thursday, March 6, 2025 AD | 📍 … | 🌧️ Rain, 76°F ]`.
+ *
+ * Detected by shape, not by emoji — models substitute glyphs freely. The returned `rest`
+ * is everything after the closing bracket; the header itself is lifted out of the prose
+ * and rendered as a scene chip (see `.ff-scene-header`) so the first line of every reply
+ * stops reading as a paragraph of stage directions. Display only: the stored text and
+ * the history sent back to the model are unchanged.
+ */
+function leadingFfHeader(content: string): { text: string; rest: string } | null {
+  const start = content.length - content.trimStart().length;
+  const match = /^\[([^\]]{10,340})\]\s*/.exec(content.slice(start));
+  if (!match) return null;
+  const inner = match[1];
+  if ((inner.match(/\|/g) ?? []).length < 2) return null;
+  if (!/\bDay\s*#?\s*\d+/i.test(inner) || !/\d{1,2}:\d{2}/.test(inner)) return null;
+  return { text: inner.trim(), rest: content.slice(start + match[0].length) };
+}
+
+/**
  * Memoized on the one prop it takes. A streaming reply re-renders the transcript on every
  * frame, and without this each of those renders re-lexed every visible message — the cost
  * of the stream scaled with the length of the chat rather than with the reply.
  */
 export const Markdown = memo(function Markdown({ content }: { content: string }): ReactNode {
+  const header = leadingFfHeader(content);
+  const body = header ? header.rest : content;
   // Freaky Frankenstein's display regex writes nested HTML (the Internal States menu, GFX
   // terminal screens, relationship bars). Marked ends an HTML block at the first blank
   // line, so a nested tree has to be split out of the markdown before lexing and handed
   // to `RichHtml` whole.
-  const regions = splitHtmlRegions(content);
+  const regions = splitHtmlRegions(body);
+  const chip = header ? <div className="ff-scene-header">{header.text}</div> : null;
   if (regions.length === 1 && regions[0].kind === 'markdown') {
-    const tokens = md.lexer(content);
-    return <>{renderBlocks(tokens, 'root')}</>;
+    const tokens = md.lexer(body);
+    return (
+      <>
+        {chip}
+        {renderBlocks(tokens, 'root')}
+      </>
+    );
   }
   return (
     <>
+      {chip}
       {regions.map((region, index) =>
         region.kind === 'html' ? (
           <RichHtml key={`rich-${index}`} html={region.text} className="md-rich-html" />

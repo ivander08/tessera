@@ -1110,3 +1110,15 @@ margin 6px/padding 10px), no scene bar or scene line in derived mode, wizard
 preselection + warning + hidden Date/Time step, wizard-created chat landing on the
 chosen preset with `stateMode: derived`, and a length-field edit (Max words
 600 → 800) persisting into the stored prompt verbatim otherwise.
+
+**Follow-up fixes (same day, from a live 5.8 chat):** the `<br>` collapse had to move
+from `<details>`-only to every block container — the menu scripts nest the breaks
+inside `<div>`/`<ul>` wrappers (Quests/Physics), and breaks beside block-level
+siblings (the ones left around relationship cards) are dropped outright. The RPG Mode
+HUD (`FF5 RPG UI - HUD Container`) now renders as a collapsible `<details>` (summary =
+its header row, open by default, LATEST pill dropped) like the Internal States
+sections; detection is case-insensitive because the script authors "Tactical Choices"
+and uppercases it with CSS. The FF scene header a reply opens with is lifted out of
+the prose into a quiet pill chip (`.ff-scene-header`, display only). The derived-mode
+header parser now matches by content rather than glyph — live replies emit "Day 1 -"
+(no `#`) with substituted emoji, which previously stored raw unparseable times.

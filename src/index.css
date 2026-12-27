@@ -1708,6 +1708,22 @@ ul.md-list {
    so it sits a step smaller than the prose, while its own inline styles keep carrying the
    palette and structure. CSS adds what inline styles cannot: density, a hover/focus state
    and a disclosure affordance (FF hides the native summary marker). */
+/* The FF scene header a reply opens with, lifted out of the prose by Markdown. A quiet
+   pill: it is bookkeeping the narrator was told to stamp on every turn, not prose. */
+.ff-scene-header {
+  display: inline-block;
+  max-width: 100%;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--ink-faint);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+}
+
 .md-rich-html > details {
   font-family: var(--font-ui);
   font-size: 0.86em;
