@@ -112,7 +112,7 @@ interface Pending {
    */
   settling?: boolean;
   /** The server's pre-first-token status; shown by the thinking row while text is empty. */
-  phase?: 'assembling' | 'waiting';
+  phase?: 'assembling' | 'waiting' | 'thinking';
 }
 
 /**
@@ -152,6 +152,7 @@ const TurnRow = memo(function TurnRow({
   fixing,
   proseTimedOut,
   onCheckProse,
+  hideProseFlags,
 }: {
   message: TurnView;
   /** The server's pre-first-token status, shown while this row is the thinking row. */
@@ -179,6 +180,8 @@ const TurnRow = memo(function TurnRow({
   proseTimedOut: boolean;
   /** Re-checks a stalled repair: reloads the transcript and resumes polling. */
   onCheckProse: () => void;
+  /** Global display preference: hide flag-only prose lines. */
+  hideProseFlags?: boolean;
   onEditStart: (messageId: string) => void;
   onEditCancel: () => void;
   onEditSave: (messageId: string, content: string) => void;
@@ -190,21 +193,17 @@ const TurnRow = memo(function TurnRow({
     hasVersions: boolean;
   }) => void;
 }) {
-  // The turn being redone. Its reply replaces this slot rather than appending, so
+  // The turn being redone. Its new text replaces this slot rather than appending, so
   // regenerating an early message shows the new version where the reader is looking
-  // instead of at the bottom of a scene they then have to scroll up from.
-  if (isTarget && overlayText !== null && !isUser) {
-    return overlayText.length === 0 ? (
-      <Turn
-        message={{ ...message, content: '' }}
-        name={name}
-        avatar={avatar}
-        macros={macros}
-        dropCap={isOpening}
-        thinking
-        phase={phase}
-      />
-    ) : (
+  // instead of at the bottom of a scene they then have to scroll up from. Until the
+  // first content token lands, though, the slot keeps the PREVIOUS reply on screen
+  // (with a "Regenerating · thinking" line appended below): a reasoning model can
+  // think for the better part of a minute before its first content token, and blanking
+  // the reader's text to dots for that whole stretch read as "it isn't streaming,
+  // it just shows the old reply" — with no sign anything was happening at all.
+  const regenerating = isTarget && overlayText === '' && !isUser;
+  if (isTarget && overlayText !== null && !isUser && overlayText.length > 0) {
+    return (
       <Turn
         message={{ ...message, content: overlayText }}
         name={name}
@@ -212,12 +211,13 @@ const TurnRow = memo(function TurnRow({
         macros={macros}
         dropCap={isOpening}
         streaming
+        hideProseFlags={hideProseFlags}
       />
     );
   }
 
   const hasVersions = (message.swipes?.length ?? 1) > 1;
-  return (
+  const turn = (
     <Turn
       message={message}
       name={name}
@@ -241,6 +241,7 @@ const TurnRow = memo(function TurnRow({
       fixingProse={fixing}
       proseTimedOut={proseTimedOut}
       onCheckProse={onCheckProse}
+      hideProseFlags={hideProseFlags}
       onEditStart={() => onEditStart(message.id)}
       onEditCancel={onEditCancel}
       onEditSave={(content) => onEditSave(message.id, content)}
@@ -274,6 +275,15 @@ const TurnRow = memo(function TurnRow({
         )
       }
     />
+  );
+  if (!regenerating) return turn;
+  return (
+    <>
+      {turn}
+      <p className="turn-prose" role="status">
+        Regenerating{phase ? ` · ${phase}` : '…'}
+      </p>
+    </>
   );
 });
 
@@ -311,6 +321,7 @@ export default function Chat() {
   // so its error is deliberately unread (`useAsync` requires a reader to surface one).
   const settings = useAsync(() => apiJson<Record<string, string>>('/api/settings'), []);
   const steers = [...parseSteers(settings.data?.steers), ...BUILTIN_STEERS];
+  const hideProseFlags = settings.data?.proseFlags === 'hide';
 
   // Derived/off chats draw neither the scene bar nor the per-turn scene line: FF's own
   // header is the visible clock, and a second line under every reply is the duplication
@@ -1635,6 +1646,7 @@ export default function Chat() {
             fixing={fixingId === message.id}
             proseTimedOut={proseTimedOut}
             onCheckProse={onCheckProse}
+            hideProseFlags={hideProseFlags}
             onEditStart={onEditStart}
             onEditCancel={onEditCancel}
             onEditSave={onEditSave}

@@ -101,6 +101,11 @@ export interface TurnProps {
   proseTimedOut?: boolean;
   /** Re-checks a stalled repair: reloads the transcript and resumes polling. */
   onCheckProse?: () => void;
+  /**
+   * Hides the flag-only "Flagged · …" line (a global display preference). Fixing,
+   * fixed and failed states still show: those need the reader's attention or action.
+   */
+  hideProseFlags?: boolean;
   busy?: boolean;
   editing?: boolean;
   onEditStart?: () => void;
@@ -129,6 +134,7 @@ export function Turn({
   fixingProse = false,
   proseTimedOut = false,
   onCheckProse,
+  hideProseFlags = false,
   editing = false,
   onEditStart,
   onEditCancel,
@@ -255,6 +261,7 @@ export function Turn({
                     timedOut={proseTimedOut}
                     onCheck={onCheckProse}
                     onRetry={onRetryProse}
+                    hideFlagged={hideProseFlags}
                   />
                 )}
                 {text.length > 0 && (
@@ -285,6 +292,7 @@ export function Turn({
               timedOut={proseTimedOut}
               onCheck={onCheckProse}
               onRetry={onRetryProse}
+              hideFlagged={hideProseFlags}
             />
             {/* Double-click edits on a pointer device. There is deliberately no single-tap
                 handler: on a touch screen it fired on every tap, so reading a message meant
@@ -329,12 +337,15 @@ function ProseNote({
   timedOut,
   onCheck,
   onRetry,
+  hideFlagged = false,
 }: {
   prose?: MessageProse;
   fixing: boolean;
   timedOut: boolean;
   onCheck?: () => void;
   onRetry?: () => void;
+  /** The reader opted out of flag-only lines; actionable states still draw. */
+  hideFlagged?: boolean;
 }) {
   if (!prose) return null;
 
@@ -373,6 +384,8 @@ function ProseNote({
   }
 
   if (prose.status === 'issues') {
+    // Opted out globally: the sparkle badge still counts these replies, the line is gone.
+    if (hideFlagged) return null;
     // Flag-only findings — dialogue balance, ellipsis-led speech — are never rewritten,
     // so the note itself is the whole surface: it has to say what was found, or the
     // badge count is a number with nothing behind it.

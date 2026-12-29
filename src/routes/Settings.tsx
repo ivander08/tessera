@@ -29,6 +29,8 @@ interface SettingsShape {
   theme?: string;
   /** Custom steering chips, a JSON array of `{label, text}`; see `src/lib/steers.ts`. */
   steers?: string;
+  /** `'hide'` drops the flag-only "Flagged · …" line under replies; anything else shows it. */
+  proseFlags?: string;
   // Legacy generation keys. Read only by the migration card below; nothing here writes them.
   provider?: string;
   model?: string;
@@ -71,6 +73,7 @@ export default function Settings() {
   // sharing `busy` with the Save button it no longer depends on.
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultStatus, setDefaultStatus] = useState<string | null>(null);
+  const [savingProseFlags, setSavingProseFlags] = useState(false);
   const toast = useToast();
 
   const form: SettingsShape = { ...data, ...edits };
@@ -226,6 +229,32 @@ export default function Settings() {
     }
   }
 
+  /**
+   * Writes `proseFlags` by itself, on change like the default-preset picker: whether the
+   * flag-only line under a flagged reply is drawn is a display preference, not form data
+   * waiting on Save. The pending edit is cleared on success so the unsaved guard does
+   * not keep warning about a value the server already holds.
+   */
+  async function saveProseFlags(value: string): Promise<void> {
+    setSavingProseFlags(true);
+    try {
+      await apiJson('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ settings: { proseFlags: value } }),
+      });
+      setEdits((current) => {
+        const next = { ...current };
+        delete next.proseFlags;
+        return next;
+      });
+      reload();
+    } catch (cause) {
+      toast.failure(messageOf(cause));
+    } finally {
+      setSavingProseFlags(false);
+    }
+  }
+
   async function saveKey(providerId: string) {
     const value = (keyDraft[providerId] ?? '').trim();
     if (!value) return;
@@ -345,6 +374,30 @@ export default function Settings() {
             {savingDefault ? 'Saving…' : defaultStatus}
           </p>
         )}
+
+        <label className="form-row" htmlFor="settings-prose-flags" style={{ marginTop: 12 }}>
+          <span className="form-label">
+            <span>Prose flag lines</span>
+            <span className="form-hint">
+              The “Flagged · …” note under replies the prose guard marked but did not
+              rewrite. Hiding it keeps the count badge on those replies' sparkle tool.
+            </span>
+          </span>
+          <select
+            id="settings-prose-flags"
+            className="field"
+            disabled={savingProseFlags}
+            value={form.proseFlags === 'hide' ? 'hide' : 'show'}
+            onChange={(event) => {
+              const value = event.target.value;
+              setEdits((current) => ({ ...current, proseFlags: value }));
+              void saveProseFlags(value);
+            }}
+          >
+            <option value="show">Show</option>
+            <option value="hide">Hide</option>
+          </select>
+        </label>
         {presets.error && <p className="note warn">{presets.error}</p>}
 
         {legacy && (

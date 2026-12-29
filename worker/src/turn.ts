@@ -713,6 +713,7 @@ async function pipeStream(
   let text = '';
   let usage: NormalizedUsage | null = null;
   let finishReason: string | null = null;
+  let thinkingAnnounced = false;
 
   try {
     for await (const event of parseSse(body)) {
@@ -725,6 +726,14 @@ async function pipeStream(
       const frame = provider.parseFrame(event.data);
       if (!frame) continue;
       if (frame.error) return { text, usage, error: frame.error, finishReason, aborted: false };
+      // Reasoning is content-shaped silence to the reader: a reasoning model can spend
+      // most of a turn there before its first content token (measured on GLM/FF: the
+      // reply simply appears at the end with nothing in between). Announce it once so
+      // the wait has a name instead of looking stalled.
+      if (frame.reasoning && !thinkingAnnounced) {
+        thinkingAnnounced = true;
+        send(controller, { type: 'phase', phase: 'thinking' });
+      }
       if (frame.text) {
         text += frame.text;
         send(controller, { type: 'delta', text: frame.text });
