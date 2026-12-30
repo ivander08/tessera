@@ -22,7 +22,7 @@ globals.IS_REACT_ACT_ENVIRONMENT = true;
 // globals above must exist first; a static import would be hoisted ahead of them.
 const { createRoot } = await import('react-dom/client');
 const { act, createElement } = await import('react');
-const { Turn } = await import('./Turn');
+const { Turn, thinkingLabel, THINKING_AFTER_MS } = await import('./Turn');
 
 const flagged: MessageProse = {
   status: 'issues',
@@ -49,6 +49,18 @@ async function render(hideProseFlags?: boolean) {
   container.remove();
   return text;
 }
+
+describe('thinkingLabel', () => {
+  test('waiting ages into thinking after the threshold, other phases pass through', () => {
+    expect(thinkingLabel('waiting', 0)).toBe('waiting');
+    expect(thinkingLabel('waiting', THINKING_AFTER_MS - 1)).toBe('waiting');
+    expect(thinkingLabel('waiting', THINKING_AFTER_MS)).toBe('thinking');
+    expect(thinkingLabel('waiting', 60_000)).toBe('thinking');
+    expect(thinkingLabel('thinking', 0)).toBe('thinking');
+    expect(thinkingLabel('assembling', 60_000)).toBe('assembling');
+    expect(thinkingLabel(undefined, 60_000)).toBeUndefined();
+  });
+});
 
 describe('Turn prose flag line', () => {
   test('shows the Flagged line by default', async () => {

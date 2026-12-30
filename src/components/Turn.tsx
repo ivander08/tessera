@@ -9,18 +9,37 @@ import type { WorldState } from '../lib/state/schema';
 import type { MessageProse } from '../lib/apiTypes';
 
 /**
- * One turn in the transcript.
+ * How long the wait can sit on "waiting" before it honestly becomes "thinking".
  *
- * The speaker's name sits in small caps above the prose rather than in a bubble, and the
- * prose is set in the serif — this is a manuscript, not a chat log, and the type is what
- * says so. Colour distinguishes the voices: brass for the character, verdigris for the
- * reader, and a palette slot for each member of a cast. That is the only place saturated
- * colour appears, which is what makes it read as information rather than decoration.
- *
- * A group reply is one turn containing several speakers. It is split into segments so each
- * gets its own name and colour, rather than being shown as one block of prose with names
- * buried in it — which is what makes a three-way scene readable at all.
+ * The server names the phase `thinking` when reasoning frames actually arrive, but a
+ * gateway can also swallow them (or hold its first frame while the model reasons), in
+ * which case the label would sit on "waiting" for the whole CoT. Three seconds without
+ * a first token on this gateway is reasoning, not connection setup — past that, the
+ * label says so.
  */
+export const THINKING_AFTER_MS = 3000;
+
+export function thinkingLabel(
+  phase: string | undefined,
+  elapsedMs: number,
+): string | undefined {
+  if (phase === 'waiting' && elapsedMs >= THINKING_AFTER_MS) return 'thinking';
+  return phase;
+}
+
+/** The phase word under the thinking dots, ageing from waiting to thinking on its own. */
+function ThinkingPhase({ phase }: { phase: string | undefined }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (phase !== 'waiting') return;
+    const started = Date.now();
+    const id = window.setInterval(() => setElapsed(Date.now() - started), 250);
+    return () => window.clearInterval(id);
+  }, [phase]);
+  if (!phase) return null;
+  return <span className="thinking-phase">{thinkingLabel(phase, elapsed)}</span>;
+}
+
 export interface TurnView {
   id: string;
   /** Per-chat row order. Used to find a turn the reader jumped to from search. */
@@ -115,6 +134,19 @@ export interface TurnProps {
   children?: ReactNode;
 }
 
+/**
+ * One turn in the transcript.
+ *
+ * The speaker's name sits in small caps above the prose rather than in a bubble, and the
+ * prose is set in the serif — this is a manuscript, not a chat log, and the type is what
+ * says so. Colour distinguishes the voices: brass for the character, verdigris for the
+ * reader, and a palette slot for each member of a cast. That is the only place saturated
+ * colour appears, which is what makes it read as information rather than decoration.
+ *
+ * A group reply is one turn containing several speakers. It is split into segments so each
+ * gets its own name and colour, rather than being shown as one block of prose with names
+ * buried in it — which is what makes a three-way scene readable at all.
+ */
 export function Turn({
   message,
   name,
@@ -220,7 +252,7 @@ export function Turn({
                 <i />
                 <i />
               </span>
-              {phase && <span className="thinking-phase">{phase}</span>}
+              <ThinkingPhase phase={phase} />
             </div>
           </>
         ) : multi ? (
