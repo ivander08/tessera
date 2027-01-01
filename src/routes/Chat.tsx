@@ -211,7 +211,12 @@ const TurnRow = memo(function TurnRow({
       />
     ) : (
       <Turn
-        message={{ ...message, content: overlayText }}
+        // `display` must be overridden too: Turn renders `display ?? content`, and a
+        // preset with display regexes (FF) stores the old reply's processed text there.
+        // Overriding only `content` kept re-rendering the previous reply for the whole
+        // stream — measured on a live FF chat, the slot showed the old text until the
+        // refetch landed with the new message's own display.
+        message={{ ...message, content: overlayText, display: overlayText, prose: undefined }}
         name={name}
         avatar={avatar}
         macros={macros}
